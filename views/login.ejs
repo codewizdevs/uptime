@@ -5,8 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Sign in - <%= branding.appName %></title>
   <link rel="icon" href="/branding/favicon?v=<%= typeof assetV !== 'undefined' ? assetV : Date.now() %>">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/core@1.0.0-beta20/dist/css/tabler.min.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.34.0/dist/tabler-icons.min.css">
+  <link rel="stylesheet" href="/static/css/theme.css?v=<%= typeof assetV !== 'undefined' ? assetV : Date.now() %>">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/notyf@3.10.0/notyf.min.css">
   <link rel="stylesheet" href="/static/css/app.css?v=<%= typeof assetV !== 'undefined' ? assetV : Date.now() %>">
   <script>
@@ -18,19 +21,20 @@
     })();
   </script>
 </head>
-<body class="d-flex flex-column bg-body-tertiary">
+<body class="d-flex flex-column auth-page">
   <div class="page page-center">
     <div class="container container-tight py-4">
-      <div class="text-center mb-4">
+      <div class="text-center mb-4 auth-brand">
         <a href="/" class="d-inline-flex align-items-center text-decoration-none">
-          <img src="/branding/logo?v=<%= (typeof branding !== 'undefined' && branding.logoVersion) || (typeof assetV !== 'undefined' ? assetV : Date.now()) %>" width="56" height="56" alt="<%= branding.appName %>">
+          <img src="/branding/logo?v=<%= (typeof branding !== 'undefined' && branding.logoVersion) || (typeof assetV !== 'undefined' ? assetV : Date.now()) %>" width="64" height="64" alt="<%= branding.appName %>">
         </a>
-        <h1 class="h2 mt-3 mb-0"><%= branding.appName %></h1>
-        <div class="text-secondary small">Sign in to continue</div>
+        <h1 class="mb-1"><%= branding.appName %></h1>
+        <div class="text-secondary small"><%= branding.tagline || 'Sign in to continue' %></div>
       </div>
-      <div class="card card-md">
+      <div class="card card-md auth-card">
         <div class="card-body">
-          <h2 class="h2 text-center mb-4">Sign in</h2>
+          <h2 class="h3 mb-1">Welcome back</h2>
+          <p class="text-secondary small mb-4">Sign in to your monitoring dashboard.</p>
           <% if (typeof signedOut !== 'undefined' && signedOut) { %>
           <div class="alert alert-info small">You've been signed out.</div>
           <% } %>
@@ -44,22 +48,23 @@
           <% } %>
           <% if (typeof showPasswordForm === 'undefined' || showPasswordForm) { %>
           <form method="post" action="/login" autocomplete="off">
-          <div class="mb-3">
-            <label class="form-label">Username</label>
-            <input type="text" name="username" class="form-control" placeholder="admin" <%= (typeof oidc !== 'undefined' && oidc) ? '' : 'autofocus' %> required>
-          </div>
-          <div class="mb-2">
-            <label class="form-label">Password</label>
-            <input type="password" name="password" class="form-control" placeholder="Your password" required>
-          </div>
-          <div class="form-footer">
+            <div class="mb-3">
+              <label class="form-label">Username</label>
+              <input type="text" name="username" class="form-control" placeholder="admin" autocomplete="username" <%= (typeof oidc !== 'undefined' && oidc) ? '' : 'autofocus' %> required>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Password</label>
+              <input type="password" name="password" class="form-control" placeholder="Your password" autocomplete="current-password" required>
+            </div>
             <button type="submit" class="btn <%= (typeof oidc !== 'undefined' && oidc) ? 'btn-outline-secondary' : 'btn-primary' %> w-100">
               <i class="ti ti-login me-1"></i> Sign in
             </button>
-          </div>
           </form>
           <% } %>
         </div>
+      </div>
+      <div class="text-center mt-3 auth-foot">
+        <a href="/status" class="text-secondary text-decoration-none"><i class="ti ti-world me-1"></i>Public status page</a>
       </div>
     </div>
   </div>

@@ -21,23 +21,34 @@
   }[overall];
 %>
 
-<div class="status-overall <%= overallClass %>">
-  <div class="d-flex align-items-center gap-3">
+<section class="status-hero <%= overallClass %>">
+  <div class="status-hero-main">
     <span class="overall-dot"></span>
     <div>
-      <div class="fw-semibold fs-3"><%= overallLabel %></div>
-      <% if (overall === 'partial' || overall === 'major') { %>
-        <div class="small opacity-75"><%= downCount %> of <%= totalMonitors %> monitors are reporting issues.</div>
-      <% } else if (overall === 'operational') { %>
-        <div class="small opacity-75">All <%= totalMonitors %> monitors are reporting healthy.</div>
-      <% } %>
+      <h1 class="status-hero-title"><%= overallLabel %></h1>
+      <div class="status-hero-sub">
+        <% if (overall === 'partial' || overall === 'major') { %>
+          <%= downCount %> of <%= totalMonitors %> monitors are reporting issues.
+        <% } else if (overall === 'operational') { %>
+          All <%= totalMonitors %> monitors are reporting healthy.
+        <% } else { %>
+          Nothing is being monitored on this page yet.
+        <% } %>
+      </div>
     </div>
   </div>
-</div>
+  <% if (typeof statusPageDescription !== 'undefined' && statusPageDescription) { %>
+    <p class="status-hero-desc"><%= statusPageDescription %></p>
+  <% } %>
+  <div class="status-hero-meta">
+    <span><i class="ti ti-refresh me-1"></i>Updated <span data-relative-time="<%= renderedAt %>"><%= renderedAt %></span></span>
+    <span><i class="ti ti-calendar me-1"></i>90-day history</span>
+  </div>
+</section>
 
 <% if (incidents && incidents.length) { %>
   <section class="status-incidents mt-4">
-    <h2 class="h4 mb-3">Recent incidents</h2>
+    <h2 class="status-section-title">Recent incidents</h2>
     <ul class="list-unstyled m-0">
       <% incidents.slice(0, 5).forEach(function(inc) { %>
         <li class="incident-row">
@@ -63,7 +74,7 @@
   <% if (!group.monitors.length) return; %>
   <section class="status-group mt-4">
     <% if (group.name) { %>
-      <h2 class="h4 mb-3"><%= group.name %></h2>
+      <h2 class="status-section-title"><%= group.name %></h2>
     <% } %>
     <div class="status-list">
       <% group.monitors.forEach(function(m) { %>
@@ -78,11 +89,11 @@
               <% } else { %><%= m.current_state %><% } %>
             </span>
             <% if (typeof m.uptime_24h === 'number') { %>
-              <span class="small text-secondary"><%= m.uptime_24h.toFixed(2) %>% 24h</span>
+              <span class="uptime-pill" title="Uptime over the last 24 hours"><%= m.uptime_24h.toFixed(2) %><span>%</span></span>
             <% } %>
           </header>
 
-          <div class="bar-strip mt-2" aria-label="90-day uptime bar">
+          <div class="bar-strip mt-2" aria-label="90-day uptime bar" role="img">
             <% m.daily.forEach(function(d) {
               const cls = d.total === 0 ? 'b-none'
                 : d.uptime_pct >= 100 ? 'b-ok'
@@ -95,6 +106,7 @@
             %><span class="bar <%= cls %>" title="<%= label %>"></span><% }) %>
           </div>
 
+          <div class="bar-axis"><span>90 days ago</span><span>Today</span></div>
           <% if (m.last_check && m.last_check.checked_at) { %>
             <footer class="small text-secondary mt-2">
               Checked <span data-relative-time="<%= m.last_check.checked_at %>"><%= m.last_check.checked_at %></span>
@@ -111,6 +123,6 @@
 
 <% if (!totalMonitors) { %>
   <div class="empty mt-4 text-center text-secondary">
-    <p class="lead">No monitors have been added yet.</p>
+    <p class="lead">No monitors have been published to this page yet.</p>
   </div>
 <% } %>

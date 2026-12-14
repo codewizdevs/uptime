@@ -51,9 +51,7 @@
   position: relative;
 }
 .site-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18);
-  border-color: rgba(101, 109, 119, 0.32);
+  transform: translateY(-1px);
 }
 
 .site-card-delete {
@@ -783,10 +781,15 @@ pre {
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 }
 
-.badge,
-.badge a,
-.badge .ti {
+/* Solid badges keep white text; tinted (-lt) badges inherit their tint. */
+.badge:not([class*="-lt"]),
+.badge:not([class*="-lt"]) a,
+.badge:not([class*="-lt"]) .ti {
   color: #fff !important;
+}
+.badge[class*="-lt"] a,
+.badge[class*="-lt"] .ti {
+  color: inherit !important;
 }
 
 .app-footer-credits {

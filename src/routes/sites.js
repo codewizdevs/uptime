@@ -119,6 +119,24 @@ router.get('/', async (req, res, next) => {
 
     const totalRows = await db.query(`SELECT COUNT(*) AS n FROM sites ${whereSql}`, params);
     const total = Number(totalRows[0]?.n || 0);
+
+    // Fleet overview for the header chips: every monitor this user can see,
+    // regardless of the active filters. One grouped scan.
+    const scope = buildSiteWhere(parseListFilters({}), req.session.user);
+    const overviewRows = await db.query(
+      `SELECT SUM(CASE WHEN paused = 1 THEN 1 ELSE 0 END) AS paused,
+              SUM(CASE WHEN paused = 0 AND current_state = 'up' THEN 1 ELSE 0 END) AS up,
+              SUM(CASE WHEN paused = 0 AND current_state = 'down' THEN 1 ELSE 0 END) AS down,
+              SUM(CASE WHEN paused = 0 AND current_state NOT IN ('up', 'down') THEN 1 ELSE 0 END) AS unknown,
+              COUNT(*) AS all_count
+         FROM sites ${scope.sql}`,
+      scope.params
+    );
+    const o = overviewRows[0] || {};
+    const overview = {
+      all: Number(o.all_count || 0), up: Number(o.up || 0), down: Number(o.down || 0),
+      unknown: Number(o.unknown || 0), paused: Number(o.paused || 0),
+    };
     const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     const page = Math.min(filters.page, totalPages);
     const offset = (page - 1) * PAGE_SIZE;
@@ -178,6 +196,7 @@ router.get('/', async (req, res, next) => {
       title: 'Dashboard',
       sites: enriched,
       filters,
+      overview,
       total,
       page,
       pageSize: PAGE_SIZE,

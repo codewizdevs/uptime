@@ -27,9 +27,21 @@
   <div class="row g-2 align-items-center">
     <div class="col">
       <h2 class="page-title">Monitors</h2>
-      <div class="text-secondary mt-1">
-        <%= total %> total<% if (hasFilters) { %> - filtered<% } %> - status updates every 5 seconds
+      <div class="text-secondary mt-1 small">
+        <% if (hasFilters) { %><%= total %> matching the current filters<% } else { %><%= total %> monitor<%= total === 1 ? '' : 's' %><% } %> &middot; live status every 5 seconds
       </div>
+      <% if (typeof overview !== 'undefined' && overview.all > 0) { %>
+        <div class="overview-strip">
+          <a href="/?state=up" class="overview-chip is-up <%= (f.state || '') === 'up' ? 'is-active' : '' %>"><span class="dot"></span><strong><%= overview.up %></strong> up</a>
+          <a href="/?state=down" class="overview-chip is-down <%= (f.state || '') === 'down' ? 'is-active' : '' %>"><span class="dot"></span><strong><%= overview.down %></strong> down</a>
+          <% if (overview.unknown > 0) { %>
+            <a href="/?state=unknown" class="overview-chip is-unknown <%= (f.state || '') === 'unknown' ? 'is-active' : '' %>"><span class="dot"></span><strong><%= overview.unknown %></strong> unknown</a>
+          <% } %>
+          <% if (overview.paused > 0) { %>
+            <a href="/?state=paused" class="overview-chip <%= (f.state || '') === 'paused' ? 'is-active' : '' %>"><span class="dot"></span><strong><%= overview.paused %></strong> paused</a>
+          <% } %>
+        </div>
+      <% } %>
     </div>
     <div class="col-auto">
       <a href="/sites/new" class="btn btn-primary d-none d-sm-inline-flex">

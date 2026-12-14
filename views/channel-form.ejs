@@ -282,9 +282,9 @@
       <% }); %>
     </div>
 
-    <% var eventLabels = { down: 'DOWN message', recovered: 'RECOVERED message', challenged: 'CHALLENGED message', test: 'TEST message' }; %>
-    <% var eventIcons  = { down: 'ti-circle-x text-danger', recovered: 'ti-circle-check text-success', challenged: 'ti-shield-half-filled text-warning', test: 'ti-flask text-azure' }; %>
-    <% var eventHints  = { down: 'Sent when a monitor goes down.', recovered: 'Sent when a monitor returns to up.', challenged: 'Sent once after 5 consecutive Cloudflare challenges.', test: 'Used by the "Send test" button. Has sample data filled in.' }; %>
+    <% var eventLabels = { down: 'DOWN message', recovered: 'RECOVERED message', challenged: 'CHALLENGED message', cert_expiring: 'CERT EXPIRING message', domain_expiring: 'DOMAIN EXPIRING message', test: 'TEST message' }; %>
+    <% var eventIcons  = { down: 'ti-circle-x text-danger', recovered: 'ti-circle-check text-success', challenged: 'ti-shield-half-filled text-warning', cert_expiring: 'ti-certificate text-warning', domain_expiring: 'ti-hourglass text-warning', test: 'ti-flask text-azure' }; %>
+    <% var eventHints  = { down: 'Sent when a monitor goes down.', recovered: 'Sent when a monitor returns to up.', challenged: 'Sent once after 5 consecutive Cloudflare challenges.', cert_expiring: 'Sent when a TLS certificate is inside its warning window.', domain_expiring: 'Sent when a domain registration is inside its warning window.', test: 'Used by the "Send test" button. Has sample data filled in.' }; %>
 
     <% EVENT_TYPES.forEach(function(ev, idx) { %>
       <% var def = (DEFAULT_TEMPLATES[channel.type] && DEFAULT_TEMPLATES[channel.type][ev]) || { title: '', body: '' }; %>
