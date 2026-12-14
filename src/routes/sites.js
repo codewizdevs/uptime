@@ -49,7 +49,7 @@ const SITE_HEALTH_ORDER_SQL = `
   name ASC
 `.trim();
 const VALID_STATES = ['up', 'down', 'unknown', 'paused'];
-const VALID_TYPES = ['active', 'heartbeat', 'cert', 'tcp', 'ping', 'dns', 'domain'];
+const VALID_TYPES = ['active', 'heartbeat', 'cert', 'tcp', 'ping', 'dns', 'domain', 'speedtest'];
 
 function parseListFilters(query) {
   const q = String(query.q || '').trim().slice(0, 120);
@@ -188,6 +188,9 @@ router.get('/', async (req, res, next) => {
       activeMaintenance: activeWindows,
       allTags,
       activeTag,
+      // Channels are admin-only everywhere else, so only an admin is offered
+      // the bulk attach/detach actions (the route enforces it too).
+      allChannels: acl.isAdmin(req.session.user) ? await channels.listChannels() : [],
       isAdmin: acl.isAdmin(req.session.user),
       canCreate: acl.isAdmin(req.session.user) || req.session.user?.role === 'editor',
     });
@@ -333,6 +336,8 @@ router.get('/sites/:id', acl.requireSiteSee, async (req, res, next) => {
       tagsLib.listSiteTags(id),
     ]);
 
+    const bandwidth24 = site.monitor_type === 'speedtest' ? await stats.bandwidthStats(id, 24) : null;
+
     let recentPings = [];
     if (site.monitor_type === 'heartbeat') {
       recentPings = await db.query(
@@ -369,6 +374,7 @@ router.get('/sites/:id', acl.requireSiteSee, async (req, res, next) => {
       attachedChannels,
       siteTags: siteTagRows,
       recentPings,
+      bandwidth24,
       publicBaseUrl: config.publicBaseUrl,
       canManage,
       canShare,
@@ -618,9 +624,13 @@ router.get('/incidents.csv', async (req, res, next) => {
 
 // Bulk actions invoked from the dashboard. Accepts:
 //   action     ∈ pause | resume | delete | tag_add | tag_remove
+//                | channel_add | channel_remove
 //   site_ids[] = array of integer site IDs
 //   tag_id     = integer (only for tag_add / tag_remove)
-const BULK_ACTIONS = new Set(['pause', 'resume', 'delete', 'tag_add', 'tag_remove']);
+//   channel_id = integer (only for channel_add / channel_remove)
+const BULK_ACTIONS = new Set(['pause', 'resume', 'delete', 'tag_add', 'tag_remove', 'channel_add', 'channel_remove']);
+// Channels are admin-only everywhere else, so attaching one in bulk is too.
+const ADMIN_BULK_ACTIONS = new Set(['channel_add', 'channel_remove']);
 
 router.post('/sites/bulk', acl.requireRole('admin', 'editor'), async (req, res, next) => {
   try {
@@ -628,6 +638,10 @@ router.post('/sites/bulk', acl.requireRole('admin', 'editor'), async (req, res, 
     if (!BULK_ACTIONS.has(action)) {
       req.flash('error', `Unknown bulk action: ${action}`);
       return res.redirect('/');
+    }
+    if (ADMIN_BULK_ACTIONS.has(action) && !acl.isAdmin(req.session.user)) {
+      req.flash('error', 'Only an admin can attach or detach notification channels.');
+      return res.redirect(safeReturnTo(req.body.return_to));
     }
     let raw = req.body.site_ids;
     if (!Array.isArray(raw)) raw = raw == null ? [] : [raw];
@@ -688,6 +702,18 @@ router.post('/sites/bulk', acl.requireRole('admin', 'editor'), async (req, res, 
       } else {
         await tagsLib.detachFromSites(siteIds, tagId);
         req.flash('success', `Removed tag from ${siteIds.length} monitor${siteIds.length === 1 ? '' : 's'}`);
+      }
+    } else if (action === 'channel_add' || action === 'channel_remove') {
+      const channelId = parseId(req.body.channel_id);
+      const channel = channelId == null ? null : await channels.getChannel(channelId);
+      if (!channel) {
+        req.flash('error', 'Pick a notification channel');
+      } else if (action === 'channel_add') {
+        await channels.attachToSites(siteIds, channelId);
+        req.flash('success', `Attached "${channel.name}" to ${siteIds.length} monitor${siteIds.length === 1 ? '' : 's'}`);
+      } else {
+        await channels.detachFromSites(siteIds, channelId);
+        req.flash('success', `Detached "${channel.name}" from ${siteIds.length} monitor${siteIds.length === 1 ? '' : 's'}`);
       }
     }
     audit.fromReq(req, 'site.bulk_' + action, { meta: { ids: siteIds, count: siteIds.length, skipped } });

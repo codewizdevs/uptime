@@ -24,6 +24,7 @@ const SITE_EXPORT_FIELDS = [
   'tcp_host', 'tcp_port', 'ping_host', 'ping_count',
   'dns_query', 'dns_record_type', 'dns_resolver', 'dns_expected',
   'whois_domain', 'domain_expiry_warn_days',
+  'speedtest_server_id', 'min_download_mbps', 'min_upload_mbps',
   'heartbeat_schedule_kind', 'heartbeat_cron', 'heartbeat_timezone',
   'request_body', 'request_body_type',
   'auth_type', 'auth_username', 'auth_password', 'auth_token',

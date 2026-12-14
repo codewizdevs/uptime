@@ -362,6 +362,31 @@ curl -fsS --data-binary @/tmp/job.log <%= publicBaseUrl %>/ping/<%= site.heartbe
   </div>
 </div>
 
+<% if (site.monitor_type === 'speedtest') { %>
+  <div class="row row-cards mb-3">
+    <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body">
+      <div class="subheader"><i class="ti ti-arrow-down me-1"></i>Download - latest</div>
+      <div class="h2 mb-0"><%= last && last.download_mbps != null ? last.download_mbps : '--' %><span class="h4 text-secondary"> Mbps</span></div>
+      <% if (site.min_download_mbps > 0) { %><div class="text-secondary small mt-1">minimum <%= site.min_download_mbps %> Mbps</div><% } %>
+    </div></div></div>
+    <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body">
+      <div class="subheader"><i class="ti ti-arrow-up me-1"></i>Upload - latest</div>
+      <div class="h2 mb-0"><%= last && last.upload_mbps != null ? last.upload_mbps : '--' %><span class="h4 text-secondary"> Mbps</span></div>
+      <% if (site.min_upload_mbps > 0) { %><div class="text-secondary small mt-1">minimum <%= site.min_upload_mbps %> Mbps</div><% } %>
+    </div></div></div>
+    <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body">
+      <div class="subheader">Avg download - 24h</div>
+      <div class="h2 mb-0"><%= bandwidth24 ? bandwidth24.download.avg : '--' %><span class="h4 text-secondary"> Mbps</span></div>
+      <% if (bandwidth24) { %><div class="text-secondary small mt-1"><%= bandwidth24.download.min %> - <%= bandwidth24.download.max %> Mbps over <%= bandwidth24.samples %> runs</div><% } %>
+    </div></div></div>
+    <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body">
+      <div class="subheader">Avg upload - 24h</div>
+      <div class="h2 mb-0"><%= bandwidth24 ? bandwidth24.upload.avg : '--' %><span class="h4 text-secondary"> Mbps</span></div>
+      <% if (bandwidth24) { %><div class="text-secondary small mt-1"><%= bandwidth24.upload.min %> - <%= bandwidth24.upload.max %> Mbps</div><% } %>
+    </div></div></div>
+  </div>
+<% } %>
+
 <% if (site.monitor_type === 'active' && rt24) { %>
   <div class="row row-cards mb-3">
     <div class="col-sm-6 col-lg-3"><div class="card"><div class="card-body">
@@ -411,11 +436,14 @@ curl -fsS --data-binary @/tmp/job.log <%= publicBaseUrl %>/ping/<%= site.heartbe
       <div class="table-responsive">
         <table class="table table-vcenter table-sm card-table">
           <thead><tr>
-            <th>When</th><th>State</th><th>HTTP</th><th>RT</th><th>Note</th>
+            <% var isSpeed = site.monitor_type === 'speedtest'; %>
+            <th>When</th><th>State</th>
+            <% if (isSpeed) { %><th>Latency</th><th>Down</th><th>Up</th><% } else { %><th>HTTP</th><th>RT</th><% } %>
+            <th>Note</th>
           </tr></thead>
           <tbody>
             <% if (recent.length === 0) { %>
-              <tr><td colspan="5" class="text-center text-secondary py-3">No checks yet</td></tr>
+              <tr><td colspan="<%= isSpeed ? 6 : 5 %>" class="text-center text-secondary py-3">No checks yet</td></tr>
             <% } %>
             <% recent.forEach(function(c) { %>
               <tr>
@@ -429,8 +457,14 @@ curl -fsS --data-binary @/tmp/job.log <%= publicBaseUrl %>/ping/<%= site.heartbe
                     <span class="badge bg-warning-lt" title="Cloudflare or other inconclusive">inconclusive</span>
                   <% } %>
                 </td>
-                <td class="small"><%= c.status_code ?? '-' %></td>
-                <td class="small"><%= c.response_time_ms != null ? c.response_time_ms + 'ms' : '-' %></td>
+                <% if (isSpeed) { %>
+                  <td class="small"><%= c.response_time_ms != null ? c.response_time_ms + 'ms' : '-' %></td>
+                  <td class="small text-nowrap"><%= c.download_mbps != null ? c.download_mbps + ' Mbps' : '-' %></td>
+                  <td class="small text-nowrap"><%= c.upload_mbps != null ? c.upload_mbps + ' Mbps' : '-' %></td>
+                <% } else { %>
+                  <td class="small"><%= c.status_code ?? '-' %></td>
+                  <td class="small"><%= c.response_time_ms != null ? c.response_time_ms + 'ms' : '-' %></td>
+                <% } %>
                 <td class="small text-secondary text-truncate" style="max-width: 250px;" title="<%= c.error_message || '' %>"><%= c.error_message || '' %></td>
               </tr>
             <% }); %>

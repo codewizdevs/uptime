@@ -15,7 +15,7 @@ const db = require('../db');
 const channels = require('./channels');
 const tagsLib = require('./tags');
 
-const VALID_MONITOR_TYPES = ['active', 'heartbeat', 'cert', 'tcp', 'ping', 'dns', 'domain'];
+const VALID_MONITOR_TYPES = ['active', 'heartbeat', 'cert', 'tcp', 'ping', 'dns', 'domain', 'speedtest'];
 const VALID_CHECK_TYPES = ['status', 'string', 'regex', 'json'];
 const VALID_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 const VALID_DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA', 'SOA', 'PTR'];
@@ -104,6 +104,11 @@ function buildPayload(body) {
       DOMAIN_MIN_INTERVAL_SECONDS,
       Number.isFinite(raw) && raw > 0 ? raw : DOMAIN_DEFAULT_INTERVAL_SECONDS
     );
+  } else if (monitor_type === 'speedtest') {
+    // A speedtest moves hundreds of MB; never run it more than once a minute,
+    // and default to hourly when the caller says nothing.
+    const raw = parseInt(body.interval_seconds, 10);
+    enforced_interval = Math.max(60, Number.isFinite(raw) && raw > 0 ? raw : 3600);
   } else if (monitor_type === 'active' && cloudflare_mode) {
     enforced_interval = Math.max(60, interval_seconds);
   } else {
@@ -151,6 +156,17 @@ function buildPayload(body) {
 
   // Domain (WHOIS/RDAP). Strip schemes / paths / www. defensively so callers
   // can paste a URL and still get a usable apex domain.
+  // Speedtest: optional Ookla server id and per-direction minimums (Mbps).
+  const st_server_raw = parseInt(body.speedtest_server_id, 10);
+  const speedtest_server_id = monitor_type === 'speedtest' && Number.isFinite(st_server_raw) && st_server_raw > 0
+    ? st_server_raw : null;
+  const minDownRaw = parseFloat(body.min_download_mbps);
+  const min_download_mbps = monitor_type === 'speedtest' && Number.isFinite(minDownRaw) && minDownRaw > 0
+    ? Number(minDownRaw.toFixed(2)) : 0;
+  const minUpRaw = parseFloat(body.min_upload_mbps);
+  const min_upload_mbps = monitor_type === 'speedtest' && Number.isFinite(minUpRaw) && minUpRaw > 0
+    ? Number(minUpRaw.toFixed(2)) : 0;
+
   const whois_domain = monitor_type === 'domain'
     ? String(body.whois_domain || '').trim().toLowerCase()
         .replace(/^https?:\/\//, '')
@@ -254,6 +270,9 @@ function buildPayload(body) {
     dns_resolver,
     dns_expected,
     whois_domain,
+    speedtest_server_id,
+    min_download_mbps,
+    min_upload_mbps,
     domain_expiry_warn_days,
     heartbeat_schedule_kind,
     heartbeat_cron,
@@ -339,6 +358,13 @@ function validateForApi(data, rawBody) {
         errors.push('whois_domain must look like an apex domain (e.g. example.com)');
       }
       break;
+    case 'speedtest':
+      // Nothing is required beyond the name; server id and minimums are optional.
+      if (rawBody && rawBody.speedtest_server_id != null && rawBody.speedtest_server_id !== ''
+          && !(parseInt(rawBody.speedtest_server_id, 10) > 0)) {
+        errors.push('speedtest_server_id must be a positive integer');
+      }
+      break;
     case 'heartbeat':
       // heartbeats are passive; the token is generated server-side on insert
       // and the only required field is `name`, already validated above.
@@ -378,12 +404,13 @@ async function insertSite(data, { channelIds = [], tagIds = [], ownerUserId = nu
         tcp_host, tcp_port, ping_host, ping_count,
         dns_query, dns_record_type, dns_resolver, dns_expected,
         whois_domain, domain_expiry_warn_days,
+        speedtest_server_id, min_download_mbps, min_upload_mbps,
         heartbeat_schedule_kind, heartbeat_cron, heartbeat_timezone,
         request_body, request_body_type,
         auth_type, auth_username, auth_password, auth_token,
         follow_redirects, skip_tls_verify, max_response_time_ms,
         notes, mute_notifications, owner_user_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       data.name, data.url, data.monitor_type, data.method, data.interval_seconds, data.timeout_ms,
       data.check_type, data.expected_status, data.expected_string, data.json_path, data.expected_json_value,
@@ -395,6 +422,7 @@ async function insertSite(data, { channelIds = [], tagIds = [], ownerUserId = nu
       data.tcp_host, data.tcp_port, data.ping_host, data.ping_count,
       data.dns_query, data.dns_record_type, data.dns_resolver, data.dns_expected,
       data.whois_domain, data.domain_expiry_warn_days,
+      data.speedtest_server_id, data.min_download_mbps, data.min_upload_mbps,
       data.heartbeat_schedule_kind, data.heartbeat_cron, data.heartbeat_timezone,
       data.request_body, data.request_body_type,
       data.auth_type, data.auth_username, data.auth_password, data.auth_token,
@@ -424,6 +452,7 @@ async function updateSite(id, data, { channelIds, tagIds, ownerUserId, ownerUser
        tcp_host=?, tcp_port=?, ping_host=?, ping_count=?,
        dns_query=?, dns_record_type=?, dns_resolver=?, dns_expected=?,
        whois_domain=?, domain_expiry_warn_days=?,
+       speedtest_server_id=?, min_download_mbps=?, min_upload_mbps=?,
        heartbeat_schedule_kind=?, heartbeat_cron=?, heartbeat_timezone=?,
        request_body=?, request_body_type=?,
        auth_type=?, auth_username=?, auth_password=?, auth_token=?,
@@ -441,6 +470,7 @@ async function updateSite(id, data, { channelIds, tagIds, ownerUserId, ownerUser
       data.tcp_host, data.tcp_port, data.ping_host, data.ping_count,
       data.dns_query, data.dns_record_type, data.dns_resolver, data.dns_expected,
       data.whois_domain, data.domain_expiry_warn_days,
+      data.speedtest_server_id, data.min_download_mbps, data.min_upload_mbps,
       data.heartbeat_schedule_kind, data.heartbeat_cron, data.heartbeat_timezone,
       data.request_body, data.request_body_type,
       data.auth_type, data.auth_username, data.auth_password, data.auth_token,
@@ -503,6 +533,7 @@ const CLONE_FIELDS = [
   'tcp_host', 'tcp_port', 'ping_host', 'ping_count',
   'dns_query', 'dns_record_type', 'dns_resolver', 'dns_expected',
   'whois_domain', 'domain_expiry_warn_days',
+  'speedtest_server_id', 'min_download_mbps', 'min_upload_mbps',
   'heartbeat_schedule_kind', 'heartbeat_cron', 'heartbeat_timezone',
   'request_body', 'request_body_type',
   'auth_type', 'auth_username', 'auth_password', 'auth_token',

@@ -29,6 +29,7 @@
           <option value="tcp"       <%= site.monitor_type === 'tcp'       ? 'selected' : '' %>>TCP - open a socket to host:port</option>
           <option value="ping"      <%= site.monitor_type === 'ping'      ? 'selected' : '' %>>Ping - ICMP echo</option>
           <option value="dns"       <%= site.monitor_type === 'dns'       ? 'selected' : '' %>>DNS - resolve and match record</option>
+          <option value="speedtest" <%= site.monitor_type === 'speedtest' ? 'selected' : '' %>>Speedtest - bandwidth via Ookla CLI</option>
         </select>
       </div>
     </div>
@@ -429,6 +430,51 @@
         <label class="form-label">Failure threshold</label>
         <input type="number" name="failure_threshold_dns" class="form-control" min="1"
                value="<%= site.failure_threshold || 1 %>" data-mirror="failure_threshold">
+      </div>
+    </div>
+  </div>
+
+  <div class="card-body border-top" data-section="speedtest" <%= site.monitor_type !== 'speedtest' ? 'hidden' : '' %>>
+    <h3 class="card-title form-section-title"><i class="ti ti-gauge"></i> Speedtest monitor</h3>
+    <p class="card-subtitle text-secondary mb-3">
+      Runs the official <a href="https://www.speedtest.net/apps/cli" target="_blank" rel="noopener">Ookla Speedtest CLI</a> on this host and records latency, download and upload throughput. The CLI must be installed (or named in <code>SPEEDTEST_PATH</code>).
+    </p>
+    <div class="row g-3">
+      <div class="col-md-4">
+        <label class="form-label">Ookla server ID (optional)</label>
+        <input type="number" name="speedtest_server_id" class="form-control" min="1"
+               value="<%= site.speedtest_server_id || '' %>" placeholder="Auto-select nearest">
+        <div class="form-hint">Leave blank to let Ookla pick the best server. <code>speedtest -L</code> lists nearby IDs.</div>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Min download (Mbps)</label>
+        <input type="number" step="0.1" min="0" name="min_download_mbps" class="form-control"
+               value="<%= site.min_download_mbps || '' %>" placeholder="e.g. 100">
+        <div class="form-hint">Mark DOWN when download drops below this. Blank = no minimum.</div>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Min upload (Mbps)</label>
+        <input type="number" step="0.1" min="0" name="min_upload_mbps" class="form-control"
+               value="<%= site.min_upload_mbps || '' %>" placeholder="e.g. 20">
+        <div class="form-hint">Mark DOWN when upload drops below this. Blank = no minimum.</div>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Interval (seconds)</label>
+        <input type="number" name="interval_seconds_speedtest" class="form-control" min="60"
+               value="<%= site.monitor_type === 'speedtest' ? site.interval_seconds : 3600 %>" data-mirror="interval_seconds">
+        <div class="form-hint">Each run moves a few hundred MB. Hourly (3600) is a sensible default; 60 is the minimum.</div>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Timeout (ms)</label>
+        <input type="number" name="timeout_ms_speedtest" class="form-control" min="15000" step="1000"
+               value="<%= site.monitor_type === 'speedtest' ? site.timeout_ms : 60000 %>" data-mirror="timeout_ms">
+        <div class="form-hint">A full run usually takes 20-40 seconds.</div>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Failure threshold</label>
+        <input type="number" name="failure_threshold_speedtest" class="form-control" min="1"
+               value="<%= site.failure_threshold || 1 %>" data-mirror="failure_threshold">
+        <div class="form-hint">Consecutive slow runs before an alert fires.</div>
       </div>
     </div>
   </div>

@@ -108,6 +108,27 @@
     el.appendChild(unit);
   }
 
+  function speedLine(arrow, value, title) {
+    const line = document.createElement('span');
+    line.className = 'speed-line';
+    line.title = title;
+    const icon = document.createElement('i');
+    icon.className = 'ti ' + arrow;
+    line.appendChild(icon);
+    line.appendChild(document.createTextNode(value == null ? '--' : String(value)));
+    const unit = document.createElement('span');
+    unit.className = 'stat-unit';
+    unit.textContent = 'Mbps';
+    line.appendChild(unit);
+    return line;
+  }
+
+  function setSpeed(el, download, upload) {
+    el.innerHTML = '';
+    el.appendChild(speedLine('ti-arrow-down', download, 'Download'));
+    el.appendChild(speedLine('ti-arrow-up', upload, 'Upload'));
+  }
+
   async function tick() {
     try {
       const ids = visibleIds();
@@ -145,6 +166,10 @@
         if (lastRtEl && s.last_check && s.last_check.response_time_ms != null) {
           setRt(lastRtEl, s.last_check.response_time_ms);
         }
+        const speedEl = card.querySelector('[data-role="speedtest"]');
+        if (speedEl && s.last_check && (s.last_check.download_mbps != null || s.last_check.upload_mbps != null)) {
+          setSpeed(speedEl, s.last_check.download_mbps, s.last_check.upload_mbps);
+        }
       });
     } catch (e) {}
   }
@@ -160,6 +185,8 @@
   const bulkActionInput = document.getElementById('bulk-action');
   const bulkTagInput = document.getElementById('bulk-tag-id');
   const bulkTagSelect = document.getElementById('bulk-tag-select');
+  const bulkChannelInput = document.getElementById('bulk-channel-id');
+  const bulkChannelSelect = document.getElementById('bulk-channel-select');
   const bulkCancel = document.getElementById('bulk-cancel');
 
   if (!bulkToggle || !bulkBar || !bulkForm) return;
@@ -201,6 +228,11 @@
         const tagId = bulkTagSelect && bulkTagSelect.value;
         if (!tagId) { alert('Pick a tag from the dropdown first.'); return; }
         bulkTagInput.value = tagId;
+      }
+      if (action === 'channel_add' || action === 'channel_remove') {
+        const channelId = bulkChannelSelect && bulkChannelSelect.value;
+        if (!channelId) { alert('Pick a channel from the dropdown first.'); return; }
+        bulkChannelInput.value = channelId;
       }
       if (action === 'delete') {
         if (!confirm('Delete ' + ids.length + ' monitor(s)? This cannot be undone.')) return;

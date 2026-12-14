@@ -71,9 +71,30 @@ async function responseTimeStats(siteId, hours) {
   };
 }
 
+// Throughput summary for speedtest monitors over the last `hours`:
+// { download: {avg,min,max}, upload: {avg,min,max}, samples } or null.
+async function bandwidthStats(siteId, hours) {
+  const rows = await db.query(
+    `SELECT COUNT(*) AS n,
+            AVG(download_mbps) AS dl_avg, MIN(download_mbps) AS dl_min, MAX(download_mbps) AS dl_max,
+            AVG(upload_mbps)   AS ul_avg, MIN(upload_mbps)   AS ul_min, MAX(upload_mbps)   AS ul_max
+       FROM checks
+      WHERE site_id = ? AND download_mbps IS NOT NULL AND checked_at > ${db.intervalAgoSql()}`,
+    [siteId, hours]
+  );
+  const r = rows[0];
+  if (!r || !Number(r.n)) return null;
+  const f = (v) => (v == null ? null : Number(Number(v).toFixed(1)));
+  return {
+    samples: Number(r.n),
+    download: { avg: f(r.dl_avg), min: f(r.dl_min), max: f(r.dl_max) },
+    upload: { avg: f(r.ul_avg), min: f(r.ul_min), max: f(r.ul_max) },
+  };
+}
+
 async function recentChecks(siteId, limit = 50) {
   return db.query(
-    `SELECT id, checked_at, is_up, status_code, response_time_ms, error_message
+    `SELECT id, checked_at, is_up, status_code, response_time_ms, error_message, download_mbps, upload_mbps
      FROM checks WHERE site_id = ? ORDER BY checked_at DESC LIMIT ?`,
     [siteId, limit]
   );
@@ -128,7 +149,7 @@ async function totalDowntimeSeconds(siteId, hours) {
 
 async function lastCheck(siteId) {
   const rows = await db.query(
-    `SELECT checked_at, is_up, status_code, response_time_ms, error_message
+    `SELECT checked_at, is_up, status_code, response_time_ms, error_message, download_mbps, upload_mbps
      FROM checks WHERE site_id = ? ORDER BY checked_at DESC LIMIT 1`,
     [siteId]
   );
@@ -244,6 +265,7 @@ module.exports = {
   uptimePctForSites,
   responseTimeStats,
   recentChecks,
+  bandwidthStats,
   recentIncidents,
   recentIncidentsGlobal,
   totalDowntimeSeconds,

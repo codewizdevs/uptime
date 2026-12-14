@@ -9,6 +9,7 @@ const tcpProbe = require('./tcp');
 const pingProbe = require('./ping');
 const dnsProbe = require('./dnscheck');
 const whois = require('./whois');
+const speedtest = require('./speedtest');
 const logger = require('../logger');
 
 const gunzipAsync = promisify(zlib.gunzip);
@@ -300,6 +301,48 @@ async function runDnsCheck(site) {
   };
 }
 
+// Bandwidth monitor (Ookla Speedtest CLI). The check is UP when the run
+// succeeds and both directions meet the configured minimums (0 = no minimum).
+// Measured throughput is stored on the check row (download_mbps / upload_mbps)
+// and the Ookla ping latency becomes response_time_ms.
+async function runSpeedtestCheck(site) {
+  const log = logger.child({ siteId: site.id, siteName: site.name, monitorType: 'speedtest' });
+  const timeoutMs = Math.max(15000, site.timeout_ms || 60000);
+  const res = await speedtest.run({ timeoutMs, serverId: site.speedtest_server_id || null });
+  log.trace(
+    { ok: res.ok, pingMs: res.pingMs, downloadMbps: res.downloadMbps, uploadMbps: res.uploadMbps, server: res.serverName },
+    'speedtest.check_done'
+  );
+
+  if (!res.ok) {
+    return {
+      isUp: 0,
+      statusCode: null,
+      responseTimeMs: res.pingMs != null ? Math.round(res.pingMs) : null,
+      errorMessage: res.errorMessage,
+      challenged: false,
+      downloadMbps: null,
+      uploadMbps: null,
+    };
+  }
+
+  const minDown = Number(site.min_download_mbps || 0);
+  const minUp = Number(site.min_upload_mbps || 0);
+  const problems = [];
+  if (minDown > 0 && res.downloadMbps < minDown) problems.push(`download ${res.downloadMbps} Mbps < ${minDown} Mbps`);
+  if (minUp > 0 && res.uploadMbps < minUp) problems.push(`upload ${res.uploadMbps} Mbps < ${minUp} Mbps`);
+
+  return {
+    isUp: problems.length ? 0 : 1,
+    statusCode: null,
+    responseTimeMs: res.pingMs != null ? Math.round(res.pingMs) : null,
+    errorMessage: problems.length ? `speedtest below threshold: ${problems.join(', ')}` : null,
+    challenged: false,
+    downloadMbps: res.downloadMbps,
+    uploadMbps: res.uploadMbps,
+  };
+}
+
 // Domain expiry monitor (WHOIS / RDAP).
 // State semantics (deliberately different from typical probes):
 //   - lookup fails / unreachable     → isUp: null (inconclusive, not 'down')
@@ -391,6 +434,7 @@ async function runSingleProbe(site) {
   if (site.monitor_type === 'ping') return runPingCheck(site);
   if (site.monitor_type === 'dns') return runDnsCheck(site);
   if (site.monitor_type === 'domain') return runDomainCheck(site);
+  if (site.monitor_type === 'speedtest') return runSpeedtestCheck(site);
   return runActiveProbe(site);
 }
 

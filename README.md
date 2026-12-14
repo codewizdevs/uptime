@@ -24,7 +24,7 @@ If you want a **lightweight self-hosted Uptime Kuma alternative** that you can `
 
 ![Uptime monitor dashboard filters by state, type, Cloudflare mode and tag](docs/screenshots/dashboard-filters.png)
 
-**Bulk actions** — toggle select mode, click cards to multi-select, then **pause / resume / delete / add tag / remove tag** from a sticky bottom action bar.
+**Bulk actions** — toggle select mode, click cards to multi-select, then **pause / resume / delete / add tag / remove tag** from a sticky bottom action bar. Admins can also **attach or detach a notification channel** across the selection.
 
 ![Bulk pause, resume, delete and tag actions across many monitors](docs/screenshots/dashboard-bulk-actions.png)
 
@@ -128,6 +128,7 @@ If you want a **lightweight self-hosted Uptime Kuma alternative** that you can `
 - **DNS** — A / AAAA / CNAME / MX / TXT / NS / SRV / CAA / SOA / PTR via `dns.promises.Resolver` with optional custom resolver and substring / `/regex/` expected-value match.
 - **Certificate** — TLS-handshake-only monitor, works for non-443 ports (SMTPS, IMAPS, custom). Tracks days-remaining and fires `cert_expiring` at a per-monitor threshold (default 14 days).
 - **Domain (WHOIS / RDAP expiry)** — track the registration expiry of the domain itself, not the TLS cert. The probe tries [RDAP](https://www.rfc-editor.org/rfc/rfc7480) first using the IANA RDAP bootstrap registry (structured JSON, parsed reliably) and falls back to WHOIS over TCP/43 with multi-pattern parsing for diverse registry formats. Stores `expires_at`, `registrar`, EPP `status`, and `days_remaining`. Fires `domain_expiring` at a per-monitor warn-band (default 30 days), with anti-spam bands at 30 / 14 / 7 / 3 / 1 / 0 days so you don't get nagged hourly. Lookups run at most every 12h (server-clamped) and gracefully report `unknown` for redacted / public-suffix domains instead of false-flagging them DOWN. Input is normalised — paste `https://www.example.com/path` and it stores `example.com`.
+- **Speedtest (bandwidth)** — runs the official [Ookla Speedtest CLI](https://www.speedtest.net/apps/cli) on the host and records latency, download and upload Mbps on every check. Optional per-direction minimums mark the monitor DOWN when the line degrades; optional Ookla server ID pins the test server. Interval is clamped to ≥ 60 s (hourly by default) because each run moves a few hundred MB. Set `SPEEDTEST_PATH` when the CLI is not on `PATH`.
 - **Passive heartbeat (Healthchecks.io-style)** — each monitor has a unique token with four endpoints: `/ping/<token>`, `/ping/<token>/start`, `/ping/<token>/0`, `/ping/<token>/<non-zero>`. Bodies up to 4 KB are captured; exit code and duration are computed across `start`/`success` pairs. Schedules can be **interval+grace** _or_ **cron** in a chosen timezone.
 
 ### Assertions (HTTP monitors)
@@ -168,7 +169,7 @@ If you want a **lightweight self-hosted Uptime Kuma alternative** that you can `
 - Tabler-themed dashboard, **dark mode by default** with one-click light/dark toggle.
 - Compact monitor cards with status stripe, animated dot, 24h uptime %, last response time, last-checked relative time, **tag chips**, cert-expiry pill on HTTPS monitors, domain-expiry pill on `domain` monitors. **50 per page** with server-side pagination, **unhealthy monitors sorted first** (down → unknown → up → paused) so the worst issues always land on page 1 — comfortably handles 1000+ monitors without UI lag.
 - **Filter & search bar**: by name/URL, by state (up/down/unknown/paused), by monitor type, by Cloudflare mode, by tag.
-- **Bulk actions** — toggle select-mode for per-card checkboxes + a sticky bottom bar to pause / resume / delete / add-tag / remove-tag in one shot.
+- **Bulk actions** — toggle select-mode for per-card checkboxes + a sticky bottom bar to pause / resume / delete / add-tag / remove-tag in one shot; admins can also attach or detach a notification channel on any selection.
 - **Live updating** — the dashboard polls only the visible monitors every 5s and updates state, response time, and last-checked in place.
 - **Per-monitor detail page** with 24h / 7d / 30d uptime %, P95 / min / max response times, response-time chart (Chart.js, 24h / 7d / 30d ranges), recent checks log, incident timeline, heartbeat ping log, and notes block.
 - **Active maintenance banner** whenever any window is currently silencing alerts.
@@ -277,6 +278,8 @@ All configuration lives in `.env`. The most important keys:
 | `DB_DRIVER` | `sqlite` | `sqlite` or `mysql`. |
 | `SQLITE_PATH` | `data/uptime.sqlite` | SQLite file path (relative to project root or absolute). |
 | `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | — | MySQL connection (only when `DB_DRIVER=mysql`). |
+| `TRUST_PROXY` | `loopback` | Address or network of your reverse proxy when it is not on the same host (Express `trust proxy` syntax, e.g. `10.44.0.0/24`), so the login rate limiter and audit log see real client IPs. |
+| `SPEEDTEST_PATH` | _(unset)_ | Path to the Ookla Speedtest CLI for **Speedtest** monitors when it is not on `PATH`. |
 
 ### Whitelabeling
 
@@ -446,7 +449,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -X POST https://uptime.example.com/api
 curl -s -H "Authorization: Bearer $TOKEN" -X DELETE https://uptime.example.com/api/v1/sites/123
 ```
 
-### Create monitors via API (all 7 types)
+### Create monitors via API (all 8 types)
 
 `POST /api/v1/sites` accepts a JSON body. The request shape mirrors the form fields, so anything you can build in the UI you can build via the API. Required scope: `write`. Required role: `admin` or `editor`. Returns **201** + the freshly-loaded site DTO.
 
@@ -482,6 +485,10 @@ curl -s -X POST .../api/v1/sites -d '{"name":"DNS A","monitor_type":"dns","dns_q
 
 # Domain WHOIS / RDAP expiry monitor
 curl -s -X POST .../api/v1/sites -d '{"name":"example.com expiry","monitor_type":"domain","whois_domain":"example.com","domain_expiry_warn_days":30}'
+
+# Speedtest monitor (Ookla CLI on the host; minimums optional, interval ≥ 60s)
+curl -X POST "$B/api/v1/sites" -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+  -d '{"name":"Office line","monitor_type":"speedtest","interval_seconds":3600,"min_download_mbps":100,"min_upload_mbps":20}'
 
 # Passive heartbeat monitor (server auto-generates heartbeat_token in the response)
 curl -s -X POST .../api/v1/sites -d '{"name":"Nightly job","monitor_type":"heartbeat","heartbeat_grace_seconds":300}'

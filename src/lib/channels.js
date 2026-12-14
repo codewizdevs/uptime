@@ -484,6 +484,27 @@ async function listSiteChannelIds(siteId) {
   return rows.map((r) => Number(r.channel_id));
 }
 
+// Link one channel to many monitors, leaving every other link alone. A link
+// that already exists is kept rather than duplicated.
+async function attachToSites(siteIds, channelId) {
+  for (const siteId of siteIds) {
+    const have = await db.query(
+      'SELECT 1 FROM site_channels WHERE site_id = ? AND channel_id = ? LIMIT 1',
+      [siteId, channelId]
+    );
+    if (!have.length) {
+      await db.query('INSERT INTO site_channels (site_id, channel_id) VALUES (?, ?)', [siteId, channelId]);
+    }
+  }
+}
+
+// Unlink one channel from many monitors, leaving every other link alone.
+async function detachFromSites(siteIds, channelId) {
+  if (!siteIds.length) return;
+  const ph = siteIds.map(() => '?').join(',');
+  await db.query(`DELETE FROM site_channels WHERE channel_id = ? AND site_id IN (${ph})`, [channelId, ...siteIds]);
+}
+
 async function setSiteChannels(siteId, channelIds) {
   await db.query('DELETE FROM site_channels WHERE site_id = ?', [siteId]);
   const ids = Array.from(new Set((channelIds || []).map(Number).filter(Boolean)));
@@ -917,6 +938,6 @@ module.exports = {
   emptyTemplates,
   pickTemplate,
   listChannels, getChannel, createChannel, updateChannel, deleteChannel,
-  loadSiteChannels, listSiteChannelIds, setSiteChannels,
+  loadSiteChannels, listSiteChannelIds, setSiteChannels, attachToSites, detachFromSites,
   notifySite, testChannel,
 };

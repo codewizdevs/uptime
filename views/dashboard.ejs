@@ -80,6 +80,7 @@
             { v: 'tcp',       l: 'TCP',       i: 'ti-plug-connected' },
             { v: 'ping',      l: 'Ping',      i: 'ti-wave-saw-tool' },
             { v: 'dns',       l: 'DNS',       i: 'ti-server-2' },
+            { v: 'speedtest', l: 'Speedtest', i: 'ti-gauge' },
           ]; %>
           <% types.forEach(function(t) { %>
             <button type="button" class="filter-pill <%= (f.type || '') === t.v ? 'is-active' : '' %>"
@@ -193,6 +194,7 @@
     <input type="hidden" name="return_to" value="<%= '/' + (qsExceptPage ? '?' + qsExceptPage : '') %>">
     <input type="hidden" name="action" id="bulk-action" value="">
     <input type="hidden" name="tag_id" id="bulk-tag-id" value="">
+    <input type="hidden" name="channel_id" id="bulk-channel-id" value="">
 
   <div class="row row-cards row-cards-tight" id="site-cards">
     <% sites.forEach(function(s) {
@@ -240,6 +242,8 @@
                 <i class="ti ti-server-2"></i><span class="site-meta-text">DNS <%= s.dns_record_type || 'A' %> - <%= s.dns_query %></span>
               <% } else if (s.monitor_type === 'domain') { %>
                 <i class="ti ti-hourglass"></i><span class="site-meta-text">Domain - <%= s.whois_domain || '?' %></span>
+              <% } else if (s.monitor_type === 'speedtest') { %>
+                <i class="ti ti-gauge"></i><span class="site-meta-text">Speedtest<% if (s.speedtest_server_id) { %> - server #<%= s.speedtest_server_id %><% } else { %> - nearest server<% } %></span>
               <% } else { %>
                 <i class="ti ti-world"></i><span class="site-meta-text"><%= s.url %></span>
               <% } %>
@@ -293,8 +297,21 @@
                   <%= uptimePct == null ? '--' : uptimePct.toFixed(1) + '%' %>
                 </div>
               </div>
+              <% if (s.monitor_type === 'speedtest') { %>
+              <div class="stat stat-speed">
+                <div class="stat-label">Speed</div>
+                <div class="stat-value" data-role="speedtest">
+                  <% if (s.last_check && (s.last_check.download_mbps != null || s.last_check.upload_mbps != null)) { %>
+                    <span class="speed-line" title="Download"><i class="ti ti-arrow-down"></i><%= s.last_check.download_mbps ?? '--' %><span class="stat-unit">Mbps</span></span>
+                    <span class="speed-line" title="Upload"><i class="ti ti-arrow-up"></i><%= s.last_check.upload_mbps ?? '--' %><span class="stat-unit">Mbps</span></span>
+                  <% } else { %>
+                    <span class="text-secondary">--</span>
+                  <% } %>
+                </div>
+              </div>
+              <% } %>
               <div class="stat">
-                <div class="stat-label">Last response</div>
+                <div class="stat-label"><%= s.monitor_type === 'speedtest' ? 'Latency' : 'Last response' %></div>
                 <div class="stat-value" data-role="last-rt">
                   <% if (s.last_check && s.last_check.response_time_ms != null) { %>
                     <%= s.last_check.response_time_ms %><span class="stat-unit">ms</span>
@@ -391,6 +408,20 @@
         </button>
         <button type="button" class="btn btn-sm btn-secondary" data-bulk-action="tag_remove">
           <i class="ti ti-tag-off me-1"></i> Remove tag
+        </button>
+      <% } %>
+      <% if (typeof allChannels !== 'undefined' && allChannels.length) { %>
+        <select class="form-select form-select-sm w-auto" id="bulk-channel-select">
+          <option value="">— channel —</option>
+          <% allChannels.forEach(function(ch) { %>
+            <option value="<%= ch.id %>"><%= ch.name %></option>
+          <% }); %>
+        </select>
+        <button type="button" class="btn btn-sm btn-secondary" data-bulk-action="channel_add">
+          <i class="ti ti-bell-plus me-1"></i> Attach channel
+        </button>
+        <button type="button" class="btn btn-sm btn-secondary" data-bulk-action="channel_remove">
+          <i class="ti ti-bell-off me-1"></i> Detach channel
         </button>
       <% } %>
       <button type="button" class="btn btn-sm btn-danger ms-auto" data-bulk-action="delete">
