@@ -377,9 +377,8 @@ h1, h2, h3, h4 { color: #f1f4f9; line-height: 1.2; letter-spacing: -0.01em; }
   background: rgba(255, 255, 255, 0.04);
   font-weight: 600;
   color: #c8d2e0;
-  position: sticky;
-  top: 64px;
-  z-index: 1;
+  /* Not sticky: the wrapper scrolls horizontally, which makes it the sticky
+     root, so a top offset pushed the header down over the first row. */
 }
 .compare tbody th {
   font-weight: 600;
