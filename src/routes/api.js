@@ -483,7 +483,8 @@ router.post('/api/v1/sites', requireApi('write'), async (req, res, next) => {
     if (acl.isAdmin(req.apiUser)
         && Object.prototype.hasOwnProperty.call(body, 'owner_user_id')) {
       const raw = parseId(body.owner_user_id);
-      ownerUserId = raw != null ? raw : null;
+      // Only an existing user may own a monitor (see routes/sites.js).
+      ownerUserId = raw != null && (await users.getById(raw)) ? raw : null;
     }
     const { id, site } = await sitePayload.insertSite(data, { channelIds, tagIds, ownerUserId });
     await audit.record({
@@ -546,7 +547,7 @@ router.patch('/api/v1/sites/:id', requireApi('write'), async (req, res, next) =>
         && Object.prototype.hasOwnProperty.call(body, 'owner_user_id')) {
       opts.ownerUserIdProvided = true;
       const raw = parseId(body.owner_user_id);
-      opts.ownerUserId = raw != null ? raw : null;
+      opts.ownerUserId = raw != null && (await users.getById(raw)) ? raw : null;
     }
     const updated = await sitePayload.updateSite(existing.id, data, opts);
     await audit.record({

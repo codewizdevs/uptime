@@ -322,11 +322,11 @@ curl -fsS --data-binary @/tmp/job.log <%= publicBaseUrl %>/ping/<%= site.heartbe
     <div class="card-body">
       <div class="row g-3">
         <div class="col-md-6">
-          <div class="text-secondary small mb-1">Status badge <img src="<%= badgeBase %>/status.svg" alt="status badge" class="align-middle ms-1"></div>
+          <div class="text-secondary small mb-1">Status badge <img src="/badge/<%= site.id %>/status.svg" alt="status badge" class="align-middle ms-1"></div>
           <input type="text" class="form-control form-control-sm font-monospace" readonly data-select-on-click value="![status](<%= badgeBase %>/status.svg)">
         </div>
         <div class="col-md-6">
-          <div class="text-secondary small mb-1">Uptime badge (24h) <img src="<%= badgeBase %>/uptime.svg" alt="uptime badge" class="align-middle ms-1"></div>
+          <div class="text-secondary small mb-1">Uptime badge (24h) <img src="/badge/<%= site.id %>/uptime.svg" alt="uptime badge" class="align-middle ms-1"></div>
           <input type="text" class="form-control form-control-sm font-monospace" readonly data-select-on-click value="![uptime](<%= badgeBase %>/uptime.svg)">
         </div>
       </div>
