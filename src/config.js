@@ -78,6 +78,21 @@ const config = {
     // they're refused unless explicitly allowed (e.g. a Docker-internal host).
     allowHttpIssuer: toBool(process.env.OIDC_ALLOW_HTTP_ISSUER, false),
   },
+  probe: {
+    // Monitors owned by non-admin users may only probe public addresses.
+    // Set to false to apply that rule to every monitor, including admins'.
+    // Cloud metadata endpoints are always refused regardless of this value.
+    allowPrivateTargets: toBool(process.env.PROBE_ALLOW_PRIVATE_TARGETS, true),
+    // Bytes read from an HTTP probe response before the body is truncated.
+    maxBodyBytes: Math.max(64 * 1024, toInt(process.env.PROBE_MAX_BODY_BYTES, 2 * 1024 * 1024)),
+    // Hard ceilings on per-monitor settings, whatever the form or API sends.
+    maxTimeoutMs: 300_000,
+    maxIntervalSeconds: 7 * 24 * 3600,
+  },
+  metrics: {
+    // /metrics requires an API token unless explicitly made public.
+    public: toBool(process.env.METRICS_PUBLIC, false),
+  },
   retention: {
     checksDays: toInt(process.env.CHECKS_RETENTION_DAYS, 90),
     incidentsDays: toInt(process.env.INCIDENTS_RETENTION_DAYS, 365),

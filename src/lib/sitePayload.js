@@ -12,6 +12,7 @@
 
 const crypto = require('crypto');
 const db = require('../db');
+const config = require('../config');
 const channels = require('./channels');
 const tagsLib = require('./tags');
 
@@ -81,8 +82,11 @@ function pickTagIds(body) {
 function buildPayload(body) {
   const monitor_type = VALID_MONITOR_TYPES.includes(body.monitor_type) ? body.monitor_type : 'active';
   const failure_threshold = Math.max(1, parseInt(body.failure_threshold, 10) || 1);
-  const interval_seconds = Math.max(10, parseInt(body.interval_seconds, 10) || 60);
-  const timeout_ms = Math.max(1000, parseInt(body.timeout_ms, 10) || 10000);
+  // Both are clamped on the high side too: an interval above ~24.8 days
+  // overflows setTimeout (Node clamps it to 1 ms, a busy loop) and a huge
+  // timeout keeps a slow target's socket open for as long.
+  const interval_seconds = Math.min(config.probe.maxIntervalSeconds, Math.max(10, parseInt(body.interval_seconds, 10) || 60));
+  const timeout_ms = Math.min(config.probe.maxTimeoutMs, Math.max(1000, parseInt(body.timeout_ms, 10) || 10000));
   const heartbeat_grace_seconds = Math.max(5, parseInt(body.heartbeat_grace_seconds, 10) || 60);
   const cloudflare_mode = coerceBool(body.cloudflare_mode);
   const paused = coerceBool(body.paused);
@@ -100,15 +104,15 @@ function buildPayload(body) {
   let enforced_interval;
   if (monitor_type === 'domain') {
     const raw = parseInt(body.interval_seconds, 10);
-    enforced_interval = Math.max(
+    enforced_interval = Math.min(config.probe.maxIntervalSeconds, Math.max(
       DOMAIN_MIN_INTERVAL_SECONDS,
       Number.isFinite(raw) && raw > 0 ? raw : DOMAIN_DEFAULT_INTERVAL_SECONDS
-    );
+    ));
   } else if (monitor_type === 'speedtest') {
     // A speedtest moves hundreds of MB; never run it more than once a minute,
     // and default to hourly when the caller says nothing.
     const raw = parseInt(body.interval_seconds, 10);
-    enforced_interval = Math.max(60, Number.isFinite(raw) && raw > 0 ? raw : 3600);
+    enforced_interval = Math.min(config.probe.maxIntervalSeconds, Math.max(60, Number.isFinite(raw) && raw > 0 ? raw : 3600));
   } else if (monitor_type === 'active' && cloudflare_mode) {
     enforced_interval = Math.max(60, interval_seconds);
   } else {
@@ -299,6 +303,20 @@ function buildPayload(body) {
 // `rawBody` (optional) lets us catch values that buildPayload silently
 // defaults — e.g. an unknown monitor_type would otherwise become 'active'
 // and pass downstream checks.
+// A hostname (RFC 1123 labels), an IPv4 address, or a bracketed/bare IPv6
+// address. Rejects anything that could be read as a command-line flag or
+// smuggle a path/userinfo into a probe.
+const HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i;
+function isValidHost(v) {
+  const s = String(v || '').trim();
+  if (!s || s.length > 255) return false;
+  if (require('net').isIP(s)) return true;
+  if (s.startsWith('[') && s.endsWith(']') && require('net').isIPv6(s.slice(1, -1))) return true;
+  return HOST_RE.test(s);
+}
+
+const MAX_REGEX_LENGTH = 512;
+
 function validateForApi(data, rawBody) {
   const errors = [];
   if (!data.name || data.name === 'Untitled' || !data.name.trim()) {
@@ -329,6 +347,8 @@ function validateForApi(data, rawBody) {
       }
       if (data.check_type === 'regex' && !data.expected_string) {
         errors.push('expected_string (regex pattern) is required when check_type=regex');
+      } else if (data.check_type === 'regex' && String(data.expected_string).length > MAX_REGEX_LENGTH) {
+        errors.push(`expected_string regex must be at most ${MAX_REGEX_LENGTH} characters`);
       }
       if (data.check_type === 'json') {
         if (!data.json_path) errors.push('json_path is required when check_type=json');
@@ -339,15 +359,18 @@ function validateForApi(data, rawBody) {
       break;
     case 'cert':
       if (!data.cert_host) errors.push('cert_host is required for cert monitors');
+      else if (!isValidHost(data.cert_host)) errors.push('cert_host must be a hostname or IP address');
       break;
     case 'tcp':
       if (!data.tcp_host) errors.push('tcp_host is required for tcp monitors');
+      else if (!isValidHost(data.tcp_host)) errors.push('tcp_host must be a hostname or IP address');
       if (!data.tcp_port || data.tcp_port < 1 || data.tcp_port > 65535) {
         errors.push('tcp_port must be 1-65535');
       }
       break;
     case 'ping':
       if (!data.ping_host) errors.push('ping_host is required for ping monitors');
+      else if (!isValidHost(data.ping_host)) errors.push('ping_host must be a hostname or IP address');
       break;
     case 'dns':
       if (!data.dns_query) errors.push('dns_query is required for dns monitors');
@@ -586,6 +609,7 @@ module.exports = {
   pickTagIds,
   coerceBool,
   validateForApi,
+  isValidHost,
   insertSite,
   updateSite,
   cloneSite,

@@ -59,15 +59,33 @@ function getState(siteId) {
       lastResultIsUp: null,
       lastError: null,
       stopping: false,
+      chain: Promise.resolve(),
     };
     state.set(siteId, s);
   }
   return s;
 }
 
+// The owner's role rides along so the probe layer can apply the network
+// policy (non-admin-owned monitors may only probe public hosts).
 async function loadSite(id) {
-  const rows = await db.query('SELECT * FROM sites WHERE id = ? LIMIT 1', [id]);
+  const rows = await db.query(
+    `SELECT s.*, u.role AS owner_role
+       FROM sites s LEFT JOIN users u ON u.id = s.owner_user_id
+      WHERE s.id = ? LIMIT 1`,
+    [id]
+  );
   return rows[0] || null;
+}
+
+// Runs `fn` after any check already in flight for the same site, so a manual
+// "check now" and a scheduled tick can never evaluate (and alert on) the same
+// state transition twice.
+function serialized(siteId, fn) {
+  const s = getState(siteId);
+  const run = s.chain.then(fn, fn);
+  s.chain = run.catch(() => {});
+  return run;
 }
 
 async function recordCheck(site, result) {
@@ -407,31 +425,39 @@ async function tick(siteId) {
     logger.warn({ err, siteId }, 'monitor.maintenance_lookup_failed');
   }
 
-  let result;
-  try {
-    result = await runCheck(site);
-  } catch (err) {
-    logger.error({ err, siteId }, 'monitor.tick_unexpected_error');
-    result = {
-      isUp: 0,
-      statusCode: null,
-      responseTimeMs: null,
-      errorMessage: `unhandled: ${err.message}`,
-      challenged: false,
-    };
-  }
-
-  try {
-    await processResult(site, result);
-  } catch (err) {
-    logger.error({ err, siteId }, 'monitor.process_failed');
-  }
+  const result = await serialized(siteId, async () => {
+    if (!state.has(siteId)) return null; // stopped while queued
+    let r;
+    try {
+      r = await runCheck(site);
+    } catch (err) {
+      logger.error({ err, siteId }, 'monitor.tick_unexpected_error');
+      r = {
+        isUp: 0,
+        statusCode: null,
+        responseTimeMs: null,
+        errorMessage: `unhandled: ${err.message}`,
+        challenged: false,
+      };
+    }
+    if (!state.has(siteId)) return r; // deleted mid-probe: don't write to it
+    try {
+      await processResult(site, r);
+    } catch (err) {
+      logger.error({ err, siteId }, 'monitor.process_failed');
+    }
+    return r;
+  });
+  if (result === null) return;
 
   const nextSec = computeNextDelaySeconds(site, result);
   schedule(site, nextSec);
 }
 
 function schedule(site, delaySeconds) {
+  // A site that was stopped (deleted/paused via reload) while a tick was in
+  // flight must not be resurrected by that tick.
+  if (!state.has(site.id)) return;
   const s = getState(site.id);
   if (s.timer) clearTimeout(s.timer);
   s.timer = setTimeout(() => tick(site.id).catch((err) => logger.error({ err, siteId: site.id }, 'monitor.tick_crash')), delaySeconds * 1000);
@@ -480,14 +506,13 @@ async function reloadSite(siteId) {
 async function checkNow(siteId) {
   const site = await loadSite(siteId);
   if (!site) throw new Error('site not found');
-  if (site.monitor_type === 'heartbeat') {
-    const result = await evaluateHeartbeat(site);
+  return serialized(siteId, async () => {
+    const result = site.monitor_type === 'heartbeat'
+      ? await evaluateHeartbeat(site)
+      : await runCheck(site);
     await processResult(site, result);
     return result;
-  }
-  const result = await runCheck(site);
-  await processResult(site, result);
-  return result;
+  });
 }
 
 async function recordHeartbeatPing(site, info = {}) {

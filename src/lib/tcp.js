@@ -18,6 +18,8 @@ function inspect(host, port, options = {}) {
     const socket = new net.Socket();
     socket.setNoDelay(true);
     socket.setTimeout(timeoutMs);
+    const connectOpts = { host, port };
+    if (typeof options.lookup === 'function') connectOpts.lookup = options.lookup;
 
     const finish = (errMsg) => {
       if (settled) return;
@@ -46,7 +48,7 @@ function inspect(host, port, options = {}) {
     socket.on('timeout', () => {
       if (socket.connecting) return finish(`tcp: timeout after ${timeoutMs}ms`);
       if (expectBanner && !banner.includes(expectBanner)) {
-        return finish(`tcp: banner timeout (got "${banner.slice(0, 64).replace(/\s+/g, ' ')}…")`);
+        return finish('tcp: banner timeout (expected text not received)');
       }
       return finish(null);
     });
@@ -59,7 +61,7 @@ function inspect(host, port, options = {}) {
     });
 
     try {
-      socket.connect(port, host);
+      socket.connect(connectOpts);
     } catch (err) {
       finish(`tcp: ${err?.message || err}`);
     }

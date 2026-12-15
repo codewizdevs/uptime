@@ -95,6 +95,7 @@ async function inspect(target, options = {}) {
         ALPNProtocols: ['h2', 'http/1.1'],
         rejectUnauthorized,
         timeout: timeoutMs,
+        ...(typeof options.lookup === 'function' ? { lookup: options.lookup } : {}),
       },
       () => {
         try {

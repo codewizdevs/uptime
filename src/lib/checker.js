@@ -10,7 +10,10 @@ const pingProbe = require('./ping');
 const dnsProbe = require('./dnscheck');
 const whois = require('./whois');
 const speedtest = require('./speedtest');
+const netguard = require('./netguard');
+const config = require('../config');
 const logger = require('../logger');
+const vm = require('vm');
 
 const gunzipAsync = promisify(zlib.gunzip);
 const inflateAsync = promisify(zlib.inflate);
@@ -19,20 +22,28 @@ const brotliAsync = promisify(zlib.brotliDecompress);
 
 // Decode HTTP response bytes per Content-Encoding so body assertions and
 // JSON parsing work against the actual payload, not raw compressed bytes.
+// Decompressed output is capped (4x the read cap) so a small compressed
+// body cannot expand into gigabytes: zlib stops with a RangeError, which we
+// treat as "undecodable" rather than letting it take the process down.
+function decodeLimit() {
+  return config.probe.maxBodyBytes * 4;
+}
+
 async function decodeBody(buf, contentEncoding) {
   if (!buf || !buf.length) return '';
   if (!contentEncoding) return buf.toString('utf8');
   const layers = String(contentEncoding).toLowerCase().split(',')
     .map((s) => s.trim()).filter(Boolean);
+  const zopts = { maxOutputLength: decodeLimit() };
   let cur = buf;
   for (let i = layers.length - 1; i >= 0; i--) {
     const enc = layers[i];
     try {
-      if (enc === 'gzip' || enc === 'x-gzip') cur = await gunzipAsync(cur);
-      else if (enc === 'br') cur = await brotliAsync(cur);
+      if (enc === 'gzip' || enc === 'x-gzip') cur = await gunzipAsync(cur, zopts);
+      else if (enc === 'br') cur = await brotliAsync(cur, zopts);
       else if (enc === 'deflate') {
-        try { cur = await inflateAsync(cur); }
-        catch { cur = await inflateRawAsync(cur); }
+        try { cur = await inflateAsync(cur, zopts); }
+        catch { cur = await inflateRawAsync(cur, zopts); }
       } else if (enc === 'identity') {
         // no-op
       } else {
@@ -45,13 +56,42 @@ async function decodeBody(buf, contentEncoding) {
   return cur.toString('utf8');
 }
 
-const sharedAgent = new Agent({
-  keepAliveTimeout: 30_000,
-  keepAliveMaxTimeout: 60_000,
-  connections: 32,
-  pipelining: 1,
-  connect: { rejectUnauthorized: true },
-});
+// Dispatchers are cached per (skip-tls, allow-private) tuple. The connector's
+// `lookup` is the network guard: every DNS answer, on every hop, is checked
+// against the monitor's policy before a socket is opened.
+const agents = new Map();
+function agentFor({ rejectUnauthorized, policy }) {
+  const key = `${rejectUnauthorized ? 'strict' : 'relaxed'}:${policy.allowPrivate ? 'any' : 'public'}`;
+  let a = agents.get(key);
+  if (!a) {
+    a = new Agent({
+      keepAliveTimeout: 30_000,
+      keepAliveMaxTimeout: 60_000,
+      connections: rejectUnauthorized ? 32 : 16,
+      pipelining: 1,
+      connect: { rejectUnauthorized, lookup: netguard.makeLookup(policy) },
+    });
+    agents.set(key, a);
+  }
+  return a;
+}
+const sharedAgent = agentFor({ rejectUnauthorized: true, policy: netguard.ALLOW_ALL });
+
+// A user-supplied pattern can backtrack catastrophically and freeze the
+// event loop for every monitor. Run it inside a vm context with a wall-clock
+// limit; V8 honours the interruption inside RegExp execution.
+const REGEX_TIMEOUT_MS = 2000;
+function regexTestWithTimeout(re, text, timeoutMs) {
+  const ctx = vm.createContext({ re, text });
+  try {
+    return !!vm.runInContext('re.test(text)', ctx, { timeout: timeoutMs });
+  } catch (err) {
+    if (/Script execution timed out/i.test(String(err && err.message))) {
+      throw new Error(`regex timed out after ${timeoutMs}ms (pattern too expensive)`);
+    }
+    throw err;
+  }
+}
 
 function parseExpectedStatus(raw) {
   if (!raw) return [200];
@@ -111,24 +151,8 @@ function buildHeaders(site) {
   return headers;
 }
 
-// Cache dispatchers per (skip-tls, max-redirects) tuple so we don't churn TCP
-// connections when many monitors share the same probe options.
-const tlsRelaxedAgents = new Map();
 function dispatcherFor(site) {
-  if (!site.skip_tls_verify) return sharedAgent;
-  const key = 'skip-tls';
-  let a = tlsRelaxedAgents.get(key);
-  if (!a) {
-    a = new Agent({
-      keepAliveTimeout: 30_000,
-      keepAliveMaxTimeout: 60_000,
-      connections: 16,
-      pipelining: 1,
-      connect: { rejectUnauthorized: false },
-    });
-    tlsRelaxedAgents.set(key, a);
-  }
-  return a;
+  return agentFor({ rejectUnauthorized: !site.skip_tls_verify, policy: netguard.policyFor(site) });
 }
 
 function pickRequestBody(site) {
@@ -144,32 +168,89 @@ function pickRequestBody(site) {
   return { body: String(body), contentType };
 }
 
-async function fetchWithTiming({ method, url, headers, timeoutMs, body: requestBody, maxRedirections, dispatcher }) {
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+// Read at most `limit` bytes of a response body. Anything beyond is
+// discarded and the result is flagged truncated, so assertions still run on
+// the head of a huge body instead of the probe buffering all of it.
+async function readBodyCapped(body, limit) {
+  const chunks = [];
+  let total = 0;
+  let truncated = false;
+  for await (const chunk of body) {
+    if (truncated) continue; // keep draining so the socket is reusable
+    if (total + chunk.length > limit) {
+      chunks.push(chunk.subarray(0, Math.max(0, limit - total)));
+      total = limit;
+      truncated = true;
+      continue;
+    }
+    chunks.push(chunk);
+    total += chunk.length;
+  }
+  return { buf: Buffer.concat(chunks), truncated };
+}
+
+// Redirects are followed here rather than by undici so that each hop goes
+// through the same host policy as the first request (a public URL that
+// redirects to an internal address is refused), credentials are dropped when
+// the host changes, and the hop limit is explicit.
+async function fetchWithTiming({ method, url, headers, timeoutMs, body: requestBody, maxRedirections, dispatcher, policy }) {
   const start = process.hrtime.bigint();
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(new Error('timeout')), timeoutMs);
+  const hops = Number.isFinite(maxRedirections) ? maxRedirections : 5;
+  const pol = policy || netguard.ALLOW_ALL;
   try {
-    const opts = {
-      method,
-      headers,
-      dispatcher: dispatcher || sharedAgent,
-      signal: ac.signal,
-      maxRedirections: Number.isFinite(maxRedirections) ? maxRedirections : 5,
-    };
-    if (requestBody != null && requestBody !== '' && method !== 'GET' && method !== 'HEAD') {
-      opts.body = requestBody;
+    let currentUrl = new URL(url);
+    let currentMethod = method;
+    let currentHeaders = { ...headers };
+    let currentBody = requestBody;
+    let res;
+    for (let hop = 0; ; hop++) {
+      await netguard.resolveAllowed(currentUrl.hostname, pol);
+      const opts = {
+        method: currentMethod,
+        headers: currentHeaders,
+        dispatcher: dispatcher || sharedAgent,
+        signal: ac.signal,
+        maxRedirections: 0,
+        headersTimeout: timeoutMs,
+        bodyTimeout: timeoutMs,
+      };
+      if (currentBody != null && currentBody !== '' && currentMethod !== 'GET' && currentMethod !== 'HEAD') {
+        opts.body = currentBody;
+      }
+      res = await request(currentUrl.href, opts);
+      const location = res.headers.location;
+      if (!REDIRECT_STATUSES.has(res.statusCode) || !location || hop >= hops) break;
+      res.body.resume();
+      const next = new URL(Array.isArray(location) ? location[0] : location, currentUrl);
+      if (!/^https?:$/.test(next.protocol)) throw new Error(`redirect to unsupported scheme ${next.protocol}`);
+      if (next.host !== currentUrl.host) {
+        delete currentHeaders.Authorization;
+        delete currentHeaders.authorization;
+        delete currentHeaders.Cookie;
+        delete currentHeaders.cookie;
+      }
+      if (res.statusCode === 303 || ((res.statusCode === 301 || res.statusCode === 302) && currentMethod === 'POST')) {
+        currentMethod = 'GET';
+        currentBody = null;
+        delete currentHeaders['Content-Type'];
+        delete currentHeaders['content-type'];
+      }
+      currentUrl = next;
     }
-    const res = await request(url, opts);
     const headersObj = {};
     for (const [k, v] of Object.entries(res.headers)) {
       headersObj[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : v;
     }
     let body = '';
-    if (method !== 'HEAD') {
-      const chunks = [];
-      for await (const chunk of res.body) chunks.push(chunk);
-      const buf = Buffer.concat(chunks);
-      body = await decodeBody(buf, headersObj['content-encoding']);
+    let truncated = false;
+    if (currentMethod !== 'HEAD') {
+      const read = await readBodyCapped(res.body, config.probe.maxBodyBytes);
+      truncated = read.truncated;
+      body = await decodeBody(read.buf, headersObj['content-encoding']);
     } else {
       res.body.resume();
     }
@@ -178,6 +259,8 @@ async function fetchWithTiming({ method, url, headers, timeoutMs, body: requestB
       status: res.statusCode,
       headers: headersObj,
       body,
+      truncated,
+      finalUrl: currentUrl.href,
       responseTimeMs: Number(ns / 1_000_000n),
     };
   } finally {
@@ -192,7 +275,7 @@ async function fetchWithTiming({ method, url, headers, timeoutMs, body: requestB
 async function captureCertSideChannel(site) {
   try {
     if (!site || !site.url || !/^https:\/\//i.test(site.url)) return null;
-    const info = await cert.inspect(site.url, { timeoutMs: 4000, rejectUnauthorized: false });
+    const info = await cert.inspect(site.url, { timeoutMs: 4000, rejectUnauthorized: false, lookup: netguard.makeLookup(netguard.policyFor(site)) });
     return info?.cert || null;
   } catch (err) {
     logger.trace({ err, siteId: site?.id }, 'cert.side_channel_failed');
@@ -214,15 +297,24 @@ async function runCertCheck(site) {
   try {
     const info = await cert.inspect(target, {
       timeoutMs: Math.max(2000, site.timeout_ms || 10000),
-      // We want to know about expired certs, so don't auto-reject; but if
-      // the user really wants strict mode they can set cloudflare_mode-like
-      // semantics later. For now, info is authoritative.
+      // Handshake without rejecting so an expired or untrusted cert is still
+      // inspected (and its details recorded); validity is judged below.
       rejectUnauthorized: false,
+      lookup: netguard.makeLookup(netguard.policyFor(site)),
     });
     const ms = Number((process.hrtime.bigint() - start) / 1_000_000n);
     const c = info.cert;
     if (!c) {
       return { isUp: 0, statusCode: null, responseTimeMs: ms, errorMessage: 'no cert returned', challenged: false, cert: null };
+    }
+    // A chain the system does not trust (self-signed, wrong host, unknown
+    // CA) is a failure unless the monitor opts out with skip_tls_verify.
+    if (!info.authorized && !site.skip_tls_verify) {
+      return {
+        isUp: 0, statusCode: null, responseTimeMs: ms,
+        errorMessage: `tls: certificate not trusted (${info.authorization_error || 'unknown reason'})`,
+        challenged: false, cert: c,
+      };
     }
     if (c.days_remaining == null) {
       return { isUp: 0, statusCode: null, responseTimeMs: ms, errorMessage: 'cert missing valid_to', challenged: false, cert: c };
@@ -245,9 +337,16 @@ async function runTcpCheck(site) {
   if (!host || !Number.isFinite(port) || port <= 0 || port > 65535) {
     return { isUp: 0, statusCode: null, responseTimeMs: null, errorMessage: 'tcp: no host/port configured', challenged: false };
   }
+  const policy = netguard.policyFor(site);
+  try {
+    await netguard.resolveAllowed(host, policy);
+  } catch (err) {
+    return { isUp: 0, statusCode: null, responseTimeMs: null, errorMessage: `tcp: ${err.message}`, challenged: false };
+  }
   const res = await tcpProbe.inspect(host, port, {
     timeoutMs: Math.max(1000, site.timeout_ms || 5000),
     expectBanner: site.expected_string || '',
+    lookup: netguard.makeLookup(policy),
   });
   log.trace({ host, port, ok: res.ok, ms: res.responseTimeMs }, 'tcp.check_done');
   return {
@@ -264,6 +363,15 @@ async function runPingCheck(site) {
   const host = (site.ping_host || site.tcp_host || '').trim();
   if (!host) {
     return { isUp: 0, statusCode: null, responseTimeMs: null, errorMessage: 'ping: no host configured', challenged: false };
+  }
+  // The host becomes a ping argv element; never let it look like a flag.
+  if (!/^[a-z0-9]/i.test(host.replace(/^\[/, '')) || /[\s"'`$]/.test(host)) {
+    return { isUp: 0, statusCode: null, responseTimeMs: null, errorMessage: 'ping: invalid host', challenged: false };
+  }
+  try {
+    await netguard.resolveAllowed(host, netguard.policyFor(site));
+  } catch (err) {
+    return { isUp: 0, statusCode: null, responseTimeMs: null, errorMessage: `ping: ${err.message}`, challenged: false };
   }
   const res = await pingProbe.inspect(host, {
     timeoutMs: Math.max(1000, site.timeout_ms || 5000),
@@ -498,10 +606,11 @@ async function runActiveProbe(site) {
 
   let res;
   try {
-    res = await fetchWithTiming({ method: baseMethod, url: site.url, headers, timeoutMs, body: bodyInfo.body, maxRedirections, dispatcher });
+    const policy = netguard.policyFor(site);
+    res = await fetchWithTiming({ method: baseMethod, url: site.url, headers, timeoutMs, body: bodyInfo.body, maxRedirections, dispatcher, policy });
     if (baseMethod === 'HEAD' && res.status === 405) {
       log.trace('check.head_not_allowed_falling_back_to_get');
-      res = await fetchWithTiming({ method: 'GET', url: site.url, headers, timeoutMs, maxRedirections, dispatcher });
+      res = await fetchWithTiming({ method: 'GET', url: site.url, headers, timeoutMs, maxRedirections, dispatcher, policy });
     }
   } catch (err) {
     const name = err?.name || err?.code || 'Error';
@@ -554,7 +663,7 @@ async function runActiveProbe(site) {
         // Accept either /pattern/flags or a bare pattern (default flags=i).
         const m = raw.match(/^\/(.+)\/([gimsuy]*)$/);
         const re = m ? new RegExp(m[1], m[2]) : new RegExp(raw, 'i');
-        pass = re.test(res.body);
+        pass = regexTestWithTimeout(re, res.body, REGEX_TIMEOUT_MS);
         if (!pass) why = `body did not match regex /${m ? m[1] : raw}/${m ? m[2] : 'i'}`;
       } catch (e) {
         pass = false;
@@ -571,7 +680,11 @@ async function runActiveProbe(site) {
         const got = getJsonPath(parsed, site.json_path);
         const exp = site.expected_json_value;
         pass = String(got) === String(exp);
-        if (!pass) why = `json path "${site.json_path}" was "${got}", expected "${exp}"`;
+        // The fetched value is deliberately not echoed: it would turn the
+        // check into a read channel for whatever the probe can reach.
+        if (!pass) why = got === undefined
+          ? `json path "${site.json_path}" not found`
+          : `json path "${site.json_path}" did not match the expected value`;
       } catch (e) {
         pass = false;
         why = `invalid json body: ${e.message}`;

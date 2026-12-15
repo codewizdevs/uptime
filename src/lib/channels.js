@@ -7,6 +7,33 @@ const config = require('../config');
 const tpl = require('./templates');
 const email = require('./email');
 
+// Every outbound notification gets a bounded wait and one retry. Without a
+// timeout undici waits up to 300 s for headers, and the probe loop awaits the
+// send, so one stalled webhook used to hold a monitor's next check hostage.
+const NOTIFY_TIMEOUT_MS = 15_000;
+const NOTIFY_RETRY_DELAY_MS = 2_000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function notifyRequest(url, opts = {}) {
+  const withTimeouts = { headersTimeout: NOTIFY_TIMEOUT_MS, bodyTimeout: NOTIFY_TIMEOUT_MS, ...opts };
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await request(url, withTimeouts);
+      // 429 / 5xx are transient by definition: retry once, then give up.
+      if (attempt === 0 && (res.statusCode === 429 || res.statusCode >= 500)) {
+        res.body.resume();
+        await sleep(NOTIFY_RETRY_DELAY_MS);
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) await sleep(NOTIFY_RETRY_DELAY_MS);
+    }
+  }
+  throw lastErr;
+}
+
 const CHANNEL_TYPES = [
   'discord', 'webhook', 'email',
   'slack', 'telegram', 'ntfy', 'gotify', 'pushover', 'mattermost', 'teams',
@@ -624,7 +651,7 @@ async function dispatchToChannel(channel, event, vars, log) {
       return;
     }
     try {
-      const res = await request(cfg.webhook_url, {
+      const res = await notifyRequest(cfg.webhook_url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
       res.body.resume();
@@ -652,7 +679,7 @@ async function dispatchToChannel(channel, event, vars, log) {
       return;
     }
     try {
-      const res = await request(cfg.url, { method: cfg.method || 'POST', headers, body: bodyText });
+      const res = await notifyRequest(cfg.url, { method: cfg.method || 'POST', headers, body: bodyText });
       res.body.resume();
       if (res.statusCode >= 200 && res.statusCode < 300) log.info({ channelId: channel.id, event, status: res.statusCode }, 'dispatch.webhook.delivered');
       else log.warn({ channelId: channel.id, event, status: res.statusCode }, 'dispatch.webhook.bad_response');
@@ -694,7 +721,7 @@ async function dispatchToChannel(channel, event, vars, log) {
       return;
     }
     try {
-      const res = await request(cfg.webhook_url, {
+      const res = await notifyRequest(cfg.webhook_url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
       res.body.resume();
@@ -728,7 +755,7 @@ async function dispatchToChannel(channel, event, vars, log) {
       return;
     }
     try {
-      const res = await request(url, {
+      const res = await notifyRequest(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
       const respBody = await res.body.text();
@@ -768,7 +795,7 @@ async function dispatchToChannel(channel, event, vars, log) {
     try {
       // Strip undefined header values so undici doesn't choke.
       for (const k of Object.keys(headers)) if (headers[k] === undefined) delete headers[k];
-      const res = await request(cfg.topic_url, { method: 'POST', headers, body });
+      const res = await notifyRequest(cfg.topic_url, { method: 'POST', headers, body });
       res.body.resume();
       if (res.statusCode >= 200 && res.statusCode < 300) log.info({ channelId: channel.id, event, status: res.statusCode }, 'dispatch.ntfy.delivered');
       else log.warn({ channelId: channel.id, event, status: res.statusCode }, 'dispatch.ntfy.bad_response');
@@ -794,7 +821,7 @@ async function dispatchToChannel(channel, event, vars, log) {
       return;
     }
     try {
-      const res = await request(url, {
+      const res = await notifyRequest(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
       res.body.resume();
@@ -831,7 +858,7 @@ async function dispatchToChannel(channel, event, vars, log) {
     try {
       const form = new URLSearchParams();
       for (const [k, v] of Object.entries(payload)) if (v !== undefined && v !== null) form.append(k, String(v));
-      const res = await request('https://api.pushover.net/1/messages.json', {
+      const res = await notifyRequest('https://api.pushover.net/1/messages.json', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: form.toString(),
@@ -869,7 +896,7 @@ async function dispatchToChannel(channel, event, vars, log) {
       return;
     }
     try {
-      const res = await request(cfg.webhook_url, {
+      const res = await notifyRequest(cfg.webhook_url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
       res.body.resume();

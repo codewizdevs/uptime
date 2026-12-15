@@ -43,6 +43,9 @@ function transportOptions(s) {
     port: Number(s.smtp_port) || 587,
     secure,
     requireTLS: !secure && !!s.smtp_require_tls,
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 30_000,
     auth:
       s.smtp_user && s.smtp_pass
         ? { user: s.smtp_user, pass: s.smtp_pass }
