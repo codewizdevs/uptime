@@ -104,7 +104,7 @@ If you want a **lightweight self-hosted Uptime Kuma alternative** that you can `
 | **Tags + bulk actions**      | Yes (coloured tags, multi-select toolbar) | Tags | Limited | No | Tags | Tags | Yes |
 | **REST API**                 | Yes (read / write scopes, per-token) | Limited | Yes | Read-only | Yes | Yes | Yes |
 | **Prometheus `/metrics`**    | Yes (built-in)        | No (via plugin) | Yes              | Yes             | No             | No              | Yes             |
-| **Backup / restore (JSON)**  | Yes (all 7 monitor types, selective, conflict strategy) | Yes | Yes | Config-as-code | Yes | No | Limited |
+| **Backup / restore (JSON)**  | Yes (all 8 monitor types, selective, conflict strategy) | Yes | Yes | Config-as-code | Yes | No | Limited |
 | **2FA (TOTP) per user**      | Yes (RFC 6238 + recovery codes) | Yes | Yes | No | No | Yes | Yes |
 | **Multi-user with RBAC + per-monitor ACLs** | **Yes (admin/editor/viewer + view/manage grants)** | Coming | Teams only | No | Limited | Yes | Yes |
 | **Audit log**                | Yes (per actor)       | No              | No               | No              | No             | Yes             | Yes             |
