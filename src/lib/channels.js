@@ -483,8 +483,8 @@ async function updateChannel(id, { name, enabled, config, type }) {
   const useType = type || cur.type;
   const cfg = sanitizeConfig(useType, config);
   await db.query(
-    `UPDATE channels SET name = ?, enabled = ?, config = ${db.castJson()} WHERE id = ?`,
-    [name, enabled ? 1 : 0, JSON.stringify(cfg), id]
+    `UPDATE channels SET name = ?, type = ?, enabled = ?, config = ${db.castJson()} WHERE id = ?`,
+    [name, useType, enabled ? 1 : 0, JSON.stringify(cfg), id]
   );
   logger.info({ channelId: id, name }, 'channels.updated');
 }

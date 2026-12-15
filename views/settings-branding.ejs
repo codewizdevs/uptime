@@ -142,8 +142,7 @@
           <p class="text-secondary small mb-3">
             Falls back to <code>APP_LOGO_PATH</code> if set in <code>.env</code>, otherwise the bundled SVG.
           </p>
-          <button type="submit" class="btn btn-outline-danger w-100"
-                  onclick="return confirm('Remove the uploaded logo?')">
+          <button type="submit" class="btn btn-outline-danger w-100" data-confirm="Remove the uploaded logo?">
             <i class="ti ti-photo-off me-1"></i> Remove logo
           </button>
         </div>
@@ -158,8 +157,7 @@
           <p class="text-secondary small mb-3">
             Falls back to <code>APP_FAVICON_PATH</code> if set, otherwise the bundled SVG.
           </p>
-          <button type="submit" class="btn btn-outline-danger w-100"
-                  onclick="return confirm('Remove the uploaded favicon?')">
+          <button type="submit" class="btn btn-outline-danger w-100" data-confirm="Remove the uploaded favicon?">
             <i class="ti ti-photo-off me-1"></i> Remove favicon
           </button>
         </div>
@@ -174,8 +172,7 @@
           Clears app name, tagline and footer credits stored in the database.
           Logo and favicon uploads are kept — use the buttons above to remove them.
         </p>
-        <button type="submit" class="btn btn-outline-secondary w-100"
-                onclick="return confirm('Reset name, tagline and credits to defaults?')">
+        <button type="submit" class="btn btn-outline-secondary w-100" data-confirm="Reset name, tagline and credits to defaults?">
           <i class="ti ti-restore me-1"></i> Reset text
         </button>
       </div>

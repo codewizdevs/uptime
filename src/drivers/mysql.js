@@ -16,7 +16,9 @@ const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,
-  multipleStatements: true,
+  // Off for the pool: only the schema loader needs multi-statement queries,
+  // and it opens its own connection for that below.
+  multipleStatements: false,
   dateStrings: false,
   timezone: 'Z',
 });
@@ -79,12 +81,20 @@ async function query(sql, params = []) {
 
 async function ensureSchema() {
   const ddl = fs.readFileSync(config.paths.schemaMysql, 'utf8');
-  const conn = await pool.getConnection();
+  const conn = await mysql.createConnection({
+    host: config.db.host,
+    port: config.db.port,
+    user: config.db.user,
+    password: config.db.password,
+    database: config.db.database,
+    multipleStatements: true,
+    timezone: 'Z',
+  });
   try {
     await conn.query(ddl);
     logger.info({ driver: DIALECT }, 'schema ensured');
   } finally {
-    conn.release();
+    await conn.end();
   }
 }
 

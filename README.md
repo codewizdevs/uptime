@@ -224,6 +224,13 @@ If you want a **lightweight self-hosted Uptime Kuma alternative** that you can `
 - **Whitelabeling** via env vars: custom app name, tagline, logo, favicon, footer text/link, or hide the credit line entirely.
 
 ### Security
+- **Probe network guard** — cloud metadata endpoints are never probed; monitors owned by non-admin users may only reach public addresses, checked on every DNS answer and redirect hop (SSRF guard). Response bodies and decompression are capped; regex assertions run under a timeout; intervals and timeouts have hard ceilings.
+- **Sessions in the database** — survive restarts, `Secure` cookie behind TLS, ended immediately when an account is disabled.
+- **Security headers** — Content-Security-Policy with per-request nonces, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy`, HSTS over TLS; CDN assets carry Subresource Integrity.
+- **Public badges follow the status page** — disabled page = no badges, token-gated page = badges need the same `?token=`.
+- **API tokens** are accepted only in the `Authorization` header, never in the query string. Tokens minted by a DB admin belong to that admin and die with the account.
+- **Cert monitors** fail on an untrusted chain (self-signed, wrong host, unknown CA) unless `skip_tls_verify` is set.
+- SSO logins skip the local TOTP step: the identity provider owns MFA for those sign-ins, so require MFA there.
 - Session-based login + optional **TOTP 2FA per user** (RFC 6238, native `crypto`, 10 single-use recovery codes). The `.env` super-admin keeps its own 2FA secret independently.
 - **Argon2id** password hashing for all DB users.
 - **Multi-user with per-monitor ACLs** — `admin` / `editor` / `viewer` roles + per-monitor `view` / `manage` grants enforced on **every read, write, API, CSV, and Prometheus endpoint**.
@@ -278,6 +285,9 @@ All configuration lives in `.env`. The most important keys:
 | `DB_DRIVER` | `sqlite` | `sqlite` or `mysql`. |
 | `SQLITE_PATH` | `data/uptime.sqlite` | SQLite file path (relative to project root or absolute). |
 | `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | — | MySQL connection (only when `DB_DRIVER=mysql`). |
+| `PROBE_ALLOW_PRIVATE_TARGETS` | `true` | Monitors owned by non-admin users may only probe public addresses (SSRF guard); cloud metadata endpoints are never probed. `false` applies the public-only rule to every monitor. |
+| `PROBE_MAX_BODY_BYTES` | `2097152` | Bytes read from an HTTP probe response before it is truncated; decompressed output is capped at 4x this. |
+| `METRICS_PUBLIC` | `false` | `/metrics` requires an API token (`Authorization: Bearer`). `true` makes it anonymous for an internal scrape target. |
 | `TRUST_PROXY` | `loopback` | Address or network of your reverse proxy when it is not on the same host (Express `trust proxy` syntax, e.g. `10.44.0.0/24`), so the login rate limiter and audit log see real client IPs. |
 | `SPEEDTEST_PATH` | _(unset)_ | Path to the Ookla Speedtest CLI for **Speedtest** monitors when it is not on `PATH`. |
 

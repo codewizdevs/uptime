@@ -12,11 +12,37 @@ const router = express.Router();
 // into `req.body`. If that's the case we serialize the parsed object; if
 // not (raw text/binary content-types), we read the raw socket directly.
 const MAX_BODY = 16 * 1024;
+// A ping is a few bytes; anything bigger is refused up front instead of
+// being drained from the socket.
+const MAX_UPLOAD = 64 * 1024;
+
+// Per-token and per-IP ceilings so a leaked or guessed URL cannot be used to
+// flood the pings table or the log. Memory-only, pruned as it goes.
+const RATE_WINDOW_MS = 60 * 1000;
+const RATE_MAX_PER_TOKEN = 120;
+const RATE_MAX_PER_IP = 600;
+const rateBuckets = new Map();
+function overRate(key, max) {
+  const now = Date.now();
+  let b = rateBuckets.get(key);
+  if (!b || now - b.start >= RATE_WINDOW_MS) {
+    b = { start: now, count: 0 };
+    rateBuckets.set(key, b);
+    if (rateBuckets.size > 50_000) rateBuckets.clear();
+  }
+  b.count += 1;
+  return b.count > max;
+}
 
 function captureRawBody(req, res, next) {
   if (req.method !== 'POST' && req.method !== 'PUT') {
     req.rawBody = null;
     return next();
+  }
+  const declared = parseInt(req.get('content-length') || '0', 10);
+  if (Number.isFinite(declared) && declared > MAX_UPLOAD) {
+    res.set('Connection', 'close');
+    return res.status(413).type('text/plain').send('PAYLOAD TOO LARGE');
   }
   // If a parser already populated req.body, prefer that.
   const parsed = req.body;
@@ -39,15 +65,26 @@ function captureRawBody(req, res, next) {
   // Otherwise read raw bytes from the socket.
   const chunks = [];
   let total = 0;
+  let done = false;
   req.on('data', (chunk) => {
+    if (done) return;
     total += chunk.length;
+    if (total > MAX_UPLOAD) {
+      done = true;
+      res.set('Connection', 'close');
+      res.status(413).type('text/plain').send('PAYLOAD TOO LARGE');
+      req.destroy();
+      return;
+    }
     if (total <= MAX_BODY) chunks.push(chunk);
   });
   req.on('end', () => {
+    if (done) return;
+    done = true;
     req.rawBody = chunks.length ? Buffer.concat(chunks).slice(0, MAX_BODY) : null;
     next();
   });
-  req.on('error', (err) => next(err));
+  req.on('error', (err) => { if (!done) { done = true; next(err); } });
 }
 
 async function loadSiteByToken(token) {
@@ -82,11 +119,16 @@ async function handle(req, res, isHead) {
   if (!classification) {
     return res.status(404).type('text/plain').send(isHead ? '' : 'NOT FOUND');
   }
+  if (overRate(`ip:${req.ip}`, RATE_MAX_PER_IP) || overRate(`tok:${token}`, RATE_MAX_PER_TOKEN)) {
+    return res.status(429).type('text/plain').send(isHead ? '' : 'TOO MANY REQUESTS');
+  }
   const site = await loadSiteByToken(token);
   if (!site) {
-    logger.warn({ ip: req.ip, ua: req.get('user-agent') }, 'ping.unknown_token');
+    logger.debug({ ip: req.ip }, 'ping.unknown_token');
     return res.status(404).type('text/plain').send(isHead ? '' : 'NOT FOUND');
   }
+  // HEAD is a liveness probe of the URL itself, not a heartbeat.
+  if (isHead) return res.status(200).end();
   if (site.paused) {
     logger.info({ siteId: site.id, ip: req.ip }, 'ping.received_while_paused');
     return res.status(410).type('text/plain').send(isHead ? '' : 'GONE: monitor paused');
@@ -97,21 +139,20 @@ async function handle(req, res, isHead) {
     'ping.received'
   );
 
-  if (isHead) {
-    res.status(200).end();
-  } else {
-    res.status(200).type('text/plain').send('OK');
-  }
-
-  monitor.recordHeartbeatPing(site, {
-    kind: classification.kind,
-    exitCode: classification.exitCode,
-    body: req.rawBody,
-    sourceIp: req.ip,
-    userAgent: req.get('user-agent'),
-  }).catch((err) => {
+  // Record first so a 200 means the ping was actually stored.
+  try {
+    await monitor.recordHeartbeatPing(site, {
+      kind: classification.kind,
+      exitCode: classification.exitCode,
+      body: req.rawBody,
+      sourceIp: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+  } catch (err) {
     logger.error({ err, siteId: site.id }, 'ping.record_failed');
-  });
+    return res.status(500).type('text/plain').send('ERROR');
+  }
+  res.status(200).type('text/plain').send('OK');
 }
 
 // Apply raw-body capture on every /ping/* route, then dispatch by method.

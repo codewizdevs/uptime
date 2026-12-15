@@ -199,7 +199,7 @@
         <div class="form-hint">Mark DOWN if a response exceeds this, even on 200.</div>
       </div>
     </div>
-    <script>
+    <script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
     (function() {
       var sel = document.getElementById('auth-type');
       if (!sel) return;
@@ -553,7 +553,7 @@
         </div>
       <% } %>
     </div>
-    <script>
+    <script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
     (function() {
       var sel = document.getElementById('hb-schedule-kind');
       if (!sel) return;

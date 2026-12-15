@@ -1,6 +1,7 @@
 'use strict';
 
 const express = require('express');
+const audit = require('../lib/audit');
 const channels = require('../lib/channels');
 const logger = require('../logger');
 const acl = require('../lib/acl');
@@ -151,6 +152,7 @@ router.post('/channels', requireAdmin, async (req, res, next) => {
   try {
     const data = buildPayload(req.body);
     const id = await channels.createChannel(data);
+    audit.fromReq(req, 'channel.created', { targetType: 'channel', targetId: id, meta: { name: data.name, type: data.type } });
     req.flash('success', `Channel "${data.name}" created`);
     res.redirect(`/channels/${id}/edit`);
   } catch (err) {
@@ -189,6 +191,7 @@ router.post('/channels/:id/edit', requireAdmin, async (req, res, next) => {
     const id = parseInt(req.params.id, 10);
     const data = buildPayload(req.body);
     await channels.updateChannel(id, data);
+    audit.fromReq(req, 'channel.updated', { targetType: 'channel', targetId: id, meta: { name: data.name, type: data.type } });
     req.flash('success', 'Channel updated');
     res.redirect(`/channels/${id}/edit`);
   } catch (err) {
@@ -204,6 +207,7 @@ router.post('/channels/:id/delete', requireAdmin, async (req, res, next) => {
   try {
     const id = parseInt(req.params.id, 10);
     await channels.deleteChannel(id);
+    audit.fromReq(req, 'channel.deleted', { targetType: 'channel', targetId: id });
     req.flash('success', 'Channel deleted');
     res.redirect('/channels');
   } catch (err) {

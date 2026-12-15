@@ -69,4 +69,28 @@
       e.preventDefault();
     }
   });
+
+  // Same for individual buttons / links carrying data-confirm (several forms
+  // share one card footer, so the attribute sits on the control itself).
+  document.addEventListener('click', function (e) {
+    const el = e.target.closest('button[data-confirm], a[data-confirm]');
+    if (!el) return;
+    if (!window.confirm(el.getAttribute('data-confirm') || 'Are you sure?')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+
+  // <select data-autosubmit> submits its form on change (replaces inline
+  // onchange handlers, which the Content-Security-Policy forbids).
+  document.addEventListener('change', function (e) {
+    const el = e.target.closest('[data-autosubmit]');
+    if (el && el.form) el.form.submit();
+  });
+
+  // Read-only inputs with data-select-on-click select their content on focus.
+  document.addEventListener('click', function (e) {
+    const el = e.target.closest('input[data-select-on-click]');
+    if (el && typeof el.select === 'function') el.select();
+  });
 })();

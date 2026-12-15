@@ -185,6 +185,9 @@ function checkConfig() {
     }
     logger.warn('auth.default_admin_password: ADMIN_PASS is unset or "admin"; set a strong password for the env super-admin');
   }
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(config.publicBaseUrl)) {
+    logger.warn({ publicBaseUrl: config.publicBaseUrl }, 'oidc.public_base_url_is_localhost: the redirect URI registered at the provider is built from PUBLIC_BASE_URL; set it to the address users reach');
+  }
   if (!ROLE_GROUPS.some(([, key]) => config.oidc[key])) {
     throw new Error('OIDC is enabled but OIDC_ADMIN_GROUP, OIDC_EDITOR_GROUP and OIDC_VIEWER_GROUP are all unset, so nobody could sign in. Set at least one (use * to allow any authenticated user).');
   }

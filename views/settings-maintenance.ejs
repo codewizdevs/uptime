@@ -94,8 +94,7 @@
                   <a href="/settings/maintenance/<%= w.id %>/edit" class="btn btn-sm btn-link" title="Edit">
                     <i class="ti ti-edit"></i>
                   </a>
-                  <form method="post" action="/settings/maintenance/<%= w.id %>/delete" class="m-0"
-                        onsubmit="return confirm('Delete this maintenance window?');">
+                  <form method="post" action="/settings/maintenance/<%= w.id %>/delete" class="m-0" data-confirm="Delete this maintenance window?">
                     <button type="submit" class="btn btn-sm btn-link text-danger" title="Delete">
                       <i class="ti ti-trash"></i>
                     </button>

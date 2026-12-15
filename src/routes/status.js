@@ -50,6 +50,13 @@ async function loadStatusPageSettings() {
   };
 }
 
+function tokenMatches(provided, expected) {
+  if (!expected || !provided) return false;
+  const a = Buffer.from(String(provided));
+  const b = Buffer.from(String(expected));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 async function ensureStatusPageAccess(req, res) {
   const settings = await loadStatusPageSettings();
   if (!settings.enabled) {
@@ -58,10 +65,12 @@ async function ensureStatusPageAccess(req, res) {
   }
   if (!settings.public) {
     const provided = String(req.query.token || '').trim();
-    if (!settings.token || !provided || provided !== settings.token) {
+    if (!tokenMatches(provided, settings.token)) {
       res.status(403).type('text').send('Forbidden');
       return null;
     }
+    // Token-gated output must not be cached by a shared cache.
+    res.set('Cache-Control', 'private, no-store');
   }
   return settings;
 }
@@ -91,8 +100,10 @@ async function buildStatusData() {
     const uptime24h = uptime24Map.get(Number(s.id));
     monitors.push({
       id: s.id,
-      name: s.name,
-      display_name: s.display_name,
+      // The public name only: the internal monitor name may describe
+      // infrastructure the display name was chosen to hide.
+      name: s.display_name || s.name,
+      display_name: s.display_name || s.name,
       current_state: s.current_state,
       status_page_group: s.status_page_group || '',
       daily,
@@ -124,8 +135,8 @@ async function buildStatusData() {
   const incidents = raw.map((inc) => ({
     id: inc.id,
     site_id: inc.site_id,
-    site_name: inc.site_name,
-    site_display_name: inc.site_display_name,
+    site_name: inc.site_display_name || inc.site_name,
+    site_display_name: inc.site_display_name || inc.site_name,
     status_page_group: inc.status_page_group,
     started_at: inc.started_at,
     ended_at: inc.ended_at,
@@ -185,18 +196,23 @@ router.get('/status.rss', async (req, res, next) => {
     const base = config.publicBaseUrl.replace(/\/$/, '');
     const feedTitle = settings.title || ((res.locals.branding?.appName || config.branding.appName) + ' incidents');
     const feedId = base + '/status.rss';
-    const updated = data.renderedAt;
+    // MySQL hands back Date objects, SQLite ISO strings; Atom wants RFC 3339.
+    const iso = (v) => {
+      const d = v instanceof Date ? v : new Date(v);
+      return Number.isFinite(d.getTime()) ? d.toISOString() : String(v || '');
+    };
+    const updated = iso(data.renderedAt);
     const entries = data.incidents.map((inc) => {
       const title = (inc.site_display_name || inc.site_name)
         + (inc.ended_at ? ' — resolved' : ' — ongoing');
       const summary = inc.ended_at ? 'Incident resolved' : 'Incident reported';
       const id = base + '/status#incident-' + inc.id;
-      const ts = inc.ended_at || inc.started_at;
+      const ts = iso(inc.ended_at || inc.started_at);
       return `<entry>
   <id>${escapeXml(id)}</id>
   <title>${escapeXml(title)}</title>
   <updated>${escapeXml(ts)}</updated>
-  <published>${escapeXml(inc.started_at)}</published>
+  <published>${escapeXml(iso(inc.started_at))}</published>
   <link href="${escapeXml(base + '/status')}"/>
   <summary>${escapeXml(summary)}${inc.ended_at && inc.duration_seconds != null ? ' (downtime: ' + escapeXml(formatDuration(inc.duration_seconds)) + ')' : ''}</summary>
 </entry>`;
@@ -207,6 +223,7 @@ router.get('/status.rss', async (req, res, next) => {
   <id>${escapeXml(feedId)}</id>
   <title>${escapeXml(feedTitle)}</title>
   <updated>${escapeXml(updated)}</updated>
+  <author><name>${escapeXml(feedTitle)}</name></author>
   <link rel="self" href="${escapeXml(feedId)}"/>
   <link href="${escapeXml(base + '/status')}"/>
 ${entries}
@@ -219,3 +236,4 @@ ${entries}
 module.exports = router;
 module.exports.loadStatusPageSettings = loadStatusPageSettings;
 module.exports.buildStatusData = buildStatusData;
+module.exports.tokenMatches = tokenMatches;

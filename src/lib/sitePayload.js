@@ -543,6 +543,20 @@ async function updateSite(id, data, { channelIds, tagIds, ownerUserId, ownerUser
   return rows[0];
 }
 
+// Rows that reference a site without a foreign key on SQLite (and whose
+// cascade we don't want to rely on across drivers). Called after a site row
+// is deleted so tags, grants, pings and channel links don't linger.
+async function deleteSiteRelations(siteId) {
+  for (const table of ['site_grants', 'site_tags', 'site_channels', 'heartbeat_pings']) {
+    try {
+      await db.query(`DELETE FROM ${table} WHERE site_id = ?`, [siteId]);
+    } catch (err) {
+      // A table that doesn't exist on this schema version is not an error here.
+      if (!/no such table|doesn't exist/i.test(String(err.message))) throw err;
+    }
+  }
+}
+
 // Field set copied verbatim when duplicating a monitor. Excludes identity
 // (id, name), runtime state (current_state, last_*, *_alerted_*,
 // heartbeat_token), and ownership/timestamps — those are reset on the clone.
@@ -610,6 +624,7 @@ module.exports = {
   coerceBool,
   validateForApi,
   isValidHost,
+  deleteSiteRelations,
   insertSite,
   updateSite,
   cloneSite,

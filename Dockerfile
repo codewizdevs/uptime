@@ -50,7 +50,7 @@ WORKDIR /app
 COPY --from=build /app /app
 
 RUN mkdir -p /data /app/logs \
- && chown -R node:node /data /app
+ && chown -R node:node /data /app/logs
 
 USER node
 

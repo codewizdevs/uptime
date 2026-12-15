@@ -4,8 +4,12 @@ const db = require('../db');
 const logger = require('../logger');
 const config = require('../config');
 
+// SQLite stores ISO strings (compared lexicographically); MySQL DATETIME
+// columns need a plain 'YYYY-MM-DD HH:MM:SS' literal in the session's UTC.
 function isoDaysAgo(days) {
-  return new Date(Date.now() - days * 86400_000).toISOString();
+  const d = new Date(Date.now() - days * 86400_000);
+  if (db.dialect === 'mysql') return d.toISOString().slice(0, 19).replace('T', ' ');
+  return d.toISOString();
 }
 
 async function pruneTable(table, column, days) {

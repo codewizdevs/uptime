@@ -27,7 +27,7 @@
         <% } %>
         <% if (typeof siteTags !== 'undefined' && siteTags.length) { %>
           <% siteTags.forEach(function(t) { %>
-            <a href="/?tag=<%= t.id %>" class="text-decoration-none" onclick="event.stopPropagation();">
+            <a href="/?tag=<%= t.id %>" class="text-decoration-none">
               <span class="badge bg-<%= t.color %>-lt"><i class="ti ti-tag me-1"></i><%= t.name %></span>
             </a>
           <% }); %>
@@ -323,11 +323,11 @@ curl -fsS --data-binary @/tmp/job.log <%= publicBaseUrl %>/ping/<%= site.heartbe
       <div class="row g-3">
         <div class="col-md-6">
           <div class="text-secondary small mb-1">Status badge <img src="<%= badgeBase %>/status.svg" alt="status badge" class="align-middle ms-1"></div>
-          <input type="text" class="form-control form-control-sm font-monospace" readonly onclick="this.select()" value="![status](<%= badgeBase %>/status.svg)">
+          <input type="text" class="form-control form-control-sm font-monospace" readonly data-select-on-click value="![status](<%= badgeBase %>/status.svg)">
         </div>
         <div class="col-md-6">
           <div class="text-secondary small mb-1">Uptime badge (24h) <img src="<%= badgeBase %>/uptime.svg" alt="uptime badge" class="align-middle ms-1"></div>
-          <input type="text" class="form-control form-control-sm font-monospace" readonly onclick="this.select()" value="![uptime](<%= badgeBase %>/uptime.svg)">
+          <input type="text" class="form-control form-control-sm font-monospace" readonly data-select-on-click value="![uptime](<%= badgeBase %>/uptime.svg)">
         </div>
       </div>
       <div class="text-secondary small mt-2">Tip: append <code>?hours=720</code> to the uptime badge for a 30-day window, or <code>?label=API</code> to rename either badge.</div>
@@ -529,7 +529,7 @@ curl -fsS --data-binary @/tmp/job.log <%= publicBaseUrl %>/ping/<%= site.heartbe
 </div>
 
 <% if (site.monitor_type === 'active') { %>
-  <script>window.__siteId = <%= site.id %>;</script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">window.__siteId = <%= site.id %>;</script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" integrity="sha384-NrKB+u6Ts6AtkIhwPixiKTzgSKNblyhlk0Sohlgar9UHUBzai/sgnNNWWd291xqt" crossorigin="anonymous"></script>
   <script src="/static/js/site-detail.js?v=<%= assetV %>"></script>
 <% } %>

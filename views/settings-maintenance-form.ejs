@@ -151,7 +151,7 @@
   </div>
 </form>
 
-<script>
+<script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
 (function() {
   var scopeSel = document.getElementById('mw-scope');
   var kindRadios = document.querySelectorAll('input[name="kind"]');

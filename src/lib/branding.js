@@ -227,6 +227,14 @@ async function getAsset(kind) {
 }
 
 async function setAsset(kind, { mime, bytes, filename }) {
+  // SVG is XML and may carry scripts or event handlers; refuse those outright
+  // rather than relying on serving headers alone.
+  if (String(mime).toLowerCase() === 'image/svg+xml') {
+    const text = Buffer.from(bytes).toString('utf8');
+    if (/<script[\s>]|\son[a-z]+\s*=|javascript:|<foreignObject|<iframe|<embed|<object|xlink:href\s*=\s*["']\s*(?!#|data:image)/i.test(text)) {
+      throw new Error('SVG files containing scripts, event handlers or external references are not allowed');
+    }
+  }
   if (!['logo', 'favicon'].includes(kind)) {
     throw new Error('unsupported asset kind: ' + kind);
   }

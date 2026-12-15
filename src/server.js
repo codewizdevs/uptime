@@ -34,25 +34,63 @@ async function main() {
   app.set('layout', 'layout');
   app.use(expressLayouts);
 
+  // Secrets travel in query strings on two routes (the status page token and
+  // nothing else by design); never let them reach the log file.
+  const redactUrl = (url) => String(url || '').replace(/([?&](?:token|api_key|key)=)[^&#]*/gi, '$1[redacted]');
+
   app.use(
     pinoHttp({
       logger,
-      genReqId: (req) => req.headers['x-request-id'] || crypto.randomUUID(),
+      // Always our own id: a client-supplied X-Request-Id is attacker-chosen
+      // text that would otherwise land verbatim in every log line.
+      genReqId: () => crypto.randomUUID(),
       customLogLevel: (req, res, err) => {
         if (err || res.statusCode >= 500) return 'error';
         if (res.statusCode >= 400) return 'warn';
         return config.appDebug ? 'debug' : 'info';
       },
-      customSuccessMessage: (req, res) => `${req.method} ${req.url} ${res.statusCode}`,
+      customSuccessMessage: (req, res) => `${req.method} ${redactUrl(req.url)} ${res.statusCode}`,
       autoLogging: { ignore: (req) => req.url.startsWith('/static/') || req.url === '/favicon.ico' },
       serializers: {
-        req: (req) => ({ id: req.id, method: req.method, url: req.url, ip: req.headers['x-forwarded-for'] || req.connection?.remoteAddress }),
+        // req.ip honours `trust proxy`; the raw X-Forwarded-For header does not.
+        req: (req) => ({ id: req.id, method: req.method, url: redactUrl(req.url), ip: req.ip || req.socket?.remoteAddress }),
       },
     })
   );
 
-  app.use(express.urlencoded({ extended: true, limit: '256kb' }));
-  app.use(express.json({ limit: '256kb' }));
+  // Security headers. Inline scripts carry a per-request nonce (layouts read
+  // res.locals.cspNonce); styles allow inline because Tabler and the templates
+  // use style attributes. CDN hosts are pinned and the assets carry SRI.
+  app.use((req, res, next) => {
+    const nonce = crypto.randomBytes(16).toString('base64');
+    res.locals.cspNonce = nonce;
+    res.setHeader('Content-Security-Policy', [
+      "default-src 'self'",
+      `script-src 'self' https://cdn.jsdelivr.net 'nonce-${nonce}'`,
+      "style-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'",
+      "font-src 'self' https://cdn.jsdelivr.net data:",
+      "img-src 'self' data: blob:",
+      "connect-src 'self'",
+      "frame-ancestors 'none'",
+      "form-action 'self'",
+      "base-uri 'self'",
+      "object-src 'none'",
+    ].join('; '));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+    next();
+  });
+
+  // The backup importer parses its own (much larger) body; the global parsers
+  // must leave that request alone or its limit silently becomes 256 KB.
+  const urlencoded = express.urlencoded({ extended: true, limit: '256kb' });
+  const json = express.json({ limit: '256kb' });
+  const BIG_BODY_PATHS = new Set(['/settings/backup/import', '/settings/backup/preview']);
+  app.use((req, res, next) => (BIG_BODY_PATHS.has(req.path) ? next() : urlencoded(req, res, next)));
+  app.use((req, res, next) => (BIG_BODY_PATHS.has(req.path) ? next() : json(req, res, next)));
   app.use(cookieParser());
 
   app.use('/static', express.static(path.resolve(__dirname, '..', 'public'), {
@@ -110,8 +148,12 @@ async function main() {
       if (await endExpiredSsoSession(req)) return next();
       const fresh = await loadFreshSessionUser(req);
       if (!fresh) {
-        req.session.destroy(() => {});
-        return next();
+        // Account disabled or deleted mid-session: end it here. The flash
+        // middleware below needs a session, so this request is answered now.
+        return req.session.destroy(() => {
+          if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'unauthorized' });
+          res.redirect('/login');
+        });
       }
       req.session.user = fresh;
     } catch (err) {
@@ -123,6 +165,7 @@ async function main() {
   // Auth-aware locals — only meaningful once session + flash are loaded.
   app.use((req, res, next) => {
     res.locals.user = req.session?.user || null;
+    res.locals.envAdminPasswordIsDefault = !!(req.session?.user?.isEnv && config.admin.passIsDefault);
     res.locals.flash = {
       success: req.flash('success'),
       error: req.flash('error'),
@@ -161,11 +204,20 @@ async function main() {
 
   app.use((err, req, res, _next) => {
     logger.error({ err, reqId: req.id }, 'request.error');
-    res.status(500).render('error', { title: 'Error', error: config.appDebug ? err.stack : err.message });
+    if (res.headersSent) return;
+    // Internal error text (SQL fragments, file paths) stays in the log.
+    const shown = config.appDebug ? err.stack : `Something went wrong. Reference: ${req.id}`;
+    if (req.path.startsWith('/api/') || req.path.startsWith('/status.')) {
+      return res.status(500).json({ error: 'internal error', reference: req.id });
+    }
+    res.status(500).render('error', { title: 'Error', error: shown });
   });
 
   await monitor.start();
 
+  if (config.admin.passIsDefault) {
+    logger.warn('auth.default_admin_password: ADMIN_PASS is unset or "admin". Anyone who can reach this instance can sign in as the super-admin. Set a strong ADMIN_PASS in .env.');
+  }
   if (config.sessionSecretGenerated) {
     logger.warn('SESSION_SECRET is not set — using a random per-boot secret. Sessions will not survive restarts; set SESSION_SECRET in .env for production.');
   }
@@ -191,7 +243,12 @@ async function main() {
   process.on('SIGINT', () => shutdown('SIGINT'));
 
   process.on('unhandledRejection', (reason) => logger.error({ reason }, 'unhandledRejection'));
-  process.on('uncaughtException', (err) => logger.fatal({ err }, 'uncaughtException'));
+  process.on('uncaughtException', (err) => {
+    // State after an uncaught exception is unknown; log, flush, and let the
+    // supervisor (PM2 / Docker) restart a clean process.
+    logger.fatal({ err }, 'uncaughtException');
+    setTimeout(() => process.exit(1), 500).unref();
+  });
 }
 
 main().catch((err) => {

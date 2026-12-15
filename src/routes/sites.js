@@ -464,7 +464,9 @@ router.post('/sites/:id/edit', acl.requireSiteManage, async (req, res, next) => 
     if (acl.isAdmin(req.session.user) && Object.prototype.hasOwnProperty.call(req.body, 'owner_user_id')) {
       ownerUserIdProvided = true;
       const raw = parseId(req.body.owner_user_id);
-      if (raw != null) ownerUserId = raw;
+      // A dangling owner id would hide the monitor from everyone but admins
+      // without it counting as unowned; only an existing user may own it.
+      if (raw != null && (await users.getById(raw))) ownerUserId = raw;
     }
 
     await updateSite(id, data, { channelIds, tagIds, ownerUserId, ownerUserIdProvided });
@@ -487,8 +489,7 @@ router.post('/sites/:id/delete', acl.requireSiteManage, async (req, res, next) =
     const id = req.site.id;
     monitor.stopSite(id);
     await db.query(`DELETE FROM sites WHERE id=?`, [id]);
-    // Tidy up dangling grants (no FK on SQLite).
-    await db.query(`DELETE FROM site_grants WHERE site_id=?`, [id]);
+    await sitePayload.deleteSiteRelations(id);
     stats.invalidateDailyCache(id);
     audit.fromReq(req, 'site.deleted', { targetType: 'site', targetId: id });
     logger.info({ siteId: id }, 'sites.deleted');
@@ -505,6 +506,7 @@ router.post('/sites/:id/pause', acl.requireSiteManage, async (req, res, next) =>
     const nextVal = req.site.paused ? 0 : 1;
     await db.query(`UPDATE sites SET paused=? WHERE id=?`, [nextVal, id]);
     await monitor.reloadSite(id);
+    audit.fromReq(req, nextVal ? 'site.paused' : 'site.resumed', { targetType: 'site', targetId: id });
     logger.info({ siteId: id, paused: nextVal }, 'sites.toggled_pause');
     req.flash('success', nextVal ? 'Monitor paused' : 'Monitor resumed');
     res.redirect(`/sites/${id}`);
@@ -517,6 +519,7 @@ router.post('/sites/:id/check-now', acl.requireSiteManage, async (req, res, next
   try {
     const id = req.site.id;
     const result = await monitor.checkNow(id);
+    audit.fromReq(req, 'site.check_now', { targetType: 'site', targetId: id, meta: { isUp: result.isUp } });
     logger.info({ siteId: id, result }, 'sites.manual_check');
     req.flash(
       result.isUp === 1 ? 'success' : result.isUp === 0 ? 'error' : 'warning',
@@ -572,7 +575,10 @@ router.get('/api/sites/:id/timeseries', acl.requireSiteSee, async (req, res, nex
 // ─── CSV export helpers ──────────────────────────────────────────────────
 function csvCell(v) {
   if (v == null) return '';
-  const s = String(v);
+  let s = String(v);
+  // Spreadsheets evaluate cells starting with = + - @ (and tab/CR variants)
+  // as formulas; error strings come from the monitored target, so neutralise.
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }
@@ -702,13 +708,12 @@ router.post('/sites/bulk', acl.requireRole('admin', 'editor'), async (req, res, 
     } else if (action === 'delete') {
       for (const id of siteIds) monitor.stopSite(id);
       await db.query(`DELETE FROM sites WHERE id IN (${ph})`, siteIds);
-      // Tidy up dangling grants (no FK cascade on SQLite), same as single delete.
-      await db.query(`DELETE FROM site_grants WHERE site_id IN (${ph})`, siteIds);
+      for (const id of siteIds) await sitePayload.deleteSiteRelations(id);
       for (const id of siteIds) stats.invalidateDailyCache(id);
       req.flash('success', `Deleted ${siteIds.length} monitor${siteIds.length === 1 ? '' : 's'}`);
     } else if (action === 'tag_add') {
       const tagId = parseId(req.body.tag_id);
-      if (tagId == null) {
+      if (tagId == null || !(await tagsLib.getTagById(tagId))) {
         req.flash('error', 'Pick a tag to add');
       } else {
         await tagsLib.attachToSites(siteIds, tagId);

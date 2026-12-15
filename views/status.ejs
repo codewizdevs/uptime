@@ -51,7 +51,7 @@
     <h2 class="status-section-title">Recent incidents</h2>
     <ul class="list-unstyled m-0">
       <% incidents.slice(0, 5).forEach(function(inc) { %>
-        <li class="incident-row">
+        <li class="incident-row" id="incident-<%= inc.id %>">
           <div class="d-flex align-items-baseline gap-2 flex-wrap">
             <strong><%= inc.site_display_name || inc.site_name %></strong>
             <% if (!inc.ended_at) { %>

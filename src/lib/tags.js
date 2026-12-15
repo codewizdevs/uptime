@@ -133,6 +133,11 @@ async function setSiteTags(siteId, tagIds) {
   }
 }
 
+async function getTagById(id) {
+  const rows = await db.query('SELECT * FROM tags WHERE id = ? LIMIT 1', [id]);
+  return rows[0] || null;
+}
+
 async function attachToSites(siteIds, tagId) {
   for (const sid of siteIds) {
     try {
@@ -154,6 +159,7 @@ async function detachFromSites(siteIds, tagId) {
 }
 
 module.exports = {
+  getTagById,
   COLOR_PALETTE,
   normalizeColor,
   normalizeName,

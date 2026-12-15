@@ -66,7 +66,8 @@ function extractToken(req) {
   const h = req.get('authorization') || req.get('Authorization') || '';
   const m = /^Bearer\s+(\S+)/.exec(h);
   if (m) return m[1];
-  if (req.query && typeof req.query.token === 'string') return req.query.token;
+  // Query-string tokens are not accepted: URLs are logged by proxies and
+  // browsers, and the Authorization header is available to every client.
   return null;
 }
 

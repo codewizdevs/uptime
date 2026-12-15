@@ -45,6 +45,11 @@ function sendFile(res, file, mime) {
 
 function sendBuffer(res, mime, bytes, updatedAt) {
   res.setHeader('Content-Type', mime);
+  // Uploaded images are user content. Serve them inert: no script may run
+  // even if someone opens the file URL directly, and the browser must not
+  // sniff a different type out of it.
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', config.appDebug ? 'no-store' : 'public, max-age=86400');
   if (updatedAt) res.setHeader('Last-Modified', new Date(updatedAt).toUTCString());
   res.end(bytes);

@@ -295,7 +295,7 @@
             <% if (s.tags && s.tags.length) { %>
               <div class="site-tags position-relative" style="z-index: 2;">
                 <% s.tags.forEach(function(tg) { %>
-                  <a href="/?tag=<%= tg.id %>" class="text-decoration-none" onclick="event.stopPropagation();">
+                  <a href="/?tag=<%= tg.id %>" class="text-decoration-none">
                     <span class="badge bg-<%= tg.color %>-lt"><i class="ti ti-tag me-1"></i><%= tg.name %></span>
                   </a>
                 <% }); %>

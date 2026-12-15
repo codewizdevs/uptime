@@ -80,6 +80,14 @@
   </div>
 </header>
 
+<% if (typeof envAdminPasswordIsDefault !== 'undefined' && envAdminPasswordIsDefault) { %>
+  <div class="alert alert-danger border-0 rounded-0 mb-0 py-2">
+    <div class="container-xl small">
+      <i class="ti ti-alert-triangle me-1"></i>
+      <strong>The super-admin password is the default.</strong> Anyone who can reach this instance can sign in as <code><%= user.username %></code>. Set a strong <code>ADMIN_PASS</code> in <code>.env</code> and restart.
+    </div>
+  </div>
+<% } %>
 <% if (typeof appDebug !== 'undefined' && appDebug) { %>
   <div class="alert alert-warning border-0 rounded-0 mb-0 py-2">
     <div class="container-xl small">

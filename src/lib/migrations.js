@@ -677,6 +677,32 @@ async function run() {
   // back to plaintext when the server does not offer it (src/lib/email.js).
   await addColumn('settings', 'smtp_require_tls', 'INTEGER NOT NULL DEFAULT 0', 'TINYINT(1) NOT NULL DEFAULT 0');
 
+  // Server-side session store (src/lib/sessionStore.js). expires_at is epoch
+  // milliseconds so pruning is a plain integer comparison on both drivers.
+  await ensureTable(
+    'sessions',
+    `CREATE TABLE IF NOT EXISTS sessions (
+       sid TEXT PRIMARY KEY,
+       data TEXT NOT NULL,
+       expires_at INTEGER NOT NULL
+     )`,
+    `CREATE TABLE IF NOT EXISTS sessions (
+       sid VARCHAR(128) NOT NULL PRIMARY KEY,
+       data MEDIUMTEXT NOT NULL,
+       expires_at BIGINT NOT NULL
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`
+  );
+  if (!(await indexExists('idx_sessions_expires'))) {
+    await db.query('CREATE INDEX idx_sessions_expires ON sessions (expires_at)');
+    logger.info({ index: 'idx_sessions_expires' }, 'migrations.index_added');
+  }
+  // Retention prunes checks by time alone; without this it scanned the
+  // largest table every run.
+  if (!(await indexExists('idx_checks_checked_at'))) {
+    await db.query('CREATE INDEX idx_checks_checked_at ON checks (checked_at)');
+    logger.info({ index: 'idx_checks_checked_at' }, 'migrations.index_added');
+  }
+
   logger.info('migrations.complete');
 }
 

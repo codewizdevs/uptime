@@ -175,7 +175,7 @@
   </div>
 </div>
 
-<script>
+<script nonce="<%= typeof cspNonce !== 'undefined' ? cspNonce : '' %>">
 (function () {
   var scopeRadios = document.querySelectorAll('input[name="scope"]');
   var picker = document.getElementById('monitor-picker');
@@ -260,11 +260,17 @@
       var hasSmtp = !!data.settings;
       var v = data.version || '?';
       var when = data.exported_at ? new Date(data.exported_at).toLocaleString() : 'unknown date';
-      preview.innerHTML =
-        '<i class="ti ti-circle-check me-1 text-success"></i>' +
-        'Backup v' + v + ' from ' + when +
-        ' - <strong>' + monitors + '</strong> monitor(s), <strong>' + channels + '</strong> channel(s)' +
-        (hasSmtp ? ', includes SMTP' : '');
+      // Built with DOM APIs: the version/date come from the pasted file and
+      // must never be interpreted as markup.
+      preview.textContent = '';
+      var icon = document.createElement('i');
+      icon.className = 'ti ti-circle-check me-1 text-success';
+      preview.appendChild(icon);
+      preview.appendChild(document.createTextNode('Backup v' + String(v) + ' from ' + when + ' - '));
+      var m = document.createElement('strong'); m.textContent = String(monitors); preview.appendChild(m);
+      preview.appendChild(document.createTextNode(' monitor(s), '));
+      var c = document.createElement('strong'); c.textContent = String(channels); preview.appendChild(c);
+      preview.appendChild(document.createTextNode(' channel(s)' + (hasSmtp ? ', includes SMTP' : '')));
       preview.className = '';
       submitBtn.disabled = false;
     } catch (e) {

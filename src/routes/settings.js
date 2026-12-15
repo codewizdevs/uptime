@@ -24,6 +24,7 @@ const acl = require('../lib/acl');
 const users = require('../lib/users');
 const grants = require('../lib/grants');
 const oidc = require('../lib/oidc');
+const { getSessionStore } = require('../auth');
 const {
   getUserTotpState,
   saveUserTotpState,
@@ -88,6 +89,7 @@ router.get('/settings/smtp', async (req, res, next) => {
 
 router.post('/settings/smtp', async (req, res, next) => {
   try {
+    audit.fromReq(req, 'settings.smtp_updated', { meta: { host: (req.body?.smtp_host || '').trim() || null } });
     const b = req.body || {};
     const payload = {
       smtp_host: (b.smtp_host || '').trim() || null,
@@ -283,6 +285,7 @@ router.get('/settings/status-page', async (req, res, next) => {
 
 router.post('/settings/status-page', async (req, res, next) => {
   try {
+    audit.fromReq(req, 'settings.status_page_updated', { meta: { enabled: req.body?.status_page_enabled === '1' || req.body?.status_page_enabled === 'on', public: req.body?.status_page_public === '1' || req.body?.status_page_public === 'on' } });
     const b = req.body || {};
     const enabled = b.enabled === '1' || b.enabled === 'on' ? 1 : 0;
     const isPublic = b.public_mode === 'public' ? 1 : 0;
@@ -308,6 +311,7 @@ router.post('/settings/status-page', async (req, res, next) => {
 
 router.post('/settings/status-page/regenerate-token', async (req, res, next) => {
   try {
+    audit.fromReq(req, 'settings.status_page_token_regenerated');
     const token = crypto.randomBytes(18).toString('base64url');
     await db.query(`UPDATE settings SET status_page_token = ? WHERE id = 1`, [token]);
     req.flash('success', 'New access token generated');
@@ -432,6 +436,7 @@ router.get('/settings/maintenance/new', async (req, res, next) => {
 
 router.post('/settings/maintenance', async (req, res, next) => {
   try {
+    audit.fromReq(req, 'maintenance.created', { meta: { name: (req.body?.name || '').trim() || null } });
     const data = buildMaintenancePayload(req.body);
     const err = validateMaintenance(data);
     if (err) {
@@ -480,6 +485,7 @@ router.get('/settings/maintenance/:id/edit', async (req, res, next) => {
 
 router.post('/settings/maintenance/:id/edit', async (req, res, next) => {
   try {
+    audit.fromReq(req, 'maintenance.updated', { targetType: 'maintenance', targetId: parseId(req.params.id) });
     const id = parseId(req.params.id);
     if (id == null) return res.redirect('/settings/maintenance');
     const data = buildMaintenancePayload(req.body);
@@ -512,6 +518,7 @@ router.post('/settings/maintenance/:id/edit', async (req, res, next) => {
 
 router.post('/settings/maintenance/:id/toggle', async (req, res, next) => {
   try {
+    audit.fromReq(req, 'maintenance.toggled', { targetType: 'maintenance', targetId: parseId(req.params.id) });
     const id = parseId(req.params.id);
     if (id == null) return res.redirect('/settings/maintenance');
     const cur = await maintenance.getWindow(id);
@@ -528,6 +535,7 @@ router.post('/settings/maintenance/:id/toggle', async (req, res, next) => {
 
 router.post('/settings/maintenance/:id/delete', async (req, res, next) => {
   try {
+    audit.fromReq(req, 'maintenance.deleted', { targetType: 'maintenance', targetId: parseId(req.params.id) });
     const id = parseId(req.params.id);
     if (id == null) return res.redirect('/settings/maintenance');
     await db.query(`DELETE FROM maintenance_windows WHERE id=?`, [id]);
@@ -575,9 +583,11 @@ router.post('/settings/api-tokens', async (req, res, next) => {
       req.flash('error', 'Token name is required');
       return res.redirect('/settings/api-tokens');
     }
-    // Admins minting from this page get an env-owned token (user_id NULL).
-    // Per-user tokens live at /settings/account.
-    const result = await apiTokens.createToken(name, scope, null);
+    // A token acts as whoever minted it: the env super-admin gets an
+    // env-owned token (user_id NULL); a DB admin gets one bound to their own
+    // account, so demoting, disabling or deleting them revokes it too.
+    const ownerId = req.session.user?.isEnv ? null : req.session.user?.id ?? null;
+    const result = await apiTokens.createToken(name, scope, ownerId);
     req.session.newApiToken = { id: result.id, name: result.name, scope: result.scope, token: result.token };
     audit.fromReq(req, 'api_token.created', { targetType: 'api_token', targetId: result.id, meta: { name: result.name, scope: result.scope } });
     logger.info({ id: result.id, name: result.name, scope: result.scope }, 'api_token.created');
@@ -599,6 +609,14 @@ router.post('/settings/api-tokens/:id/delete', async (req, res, next) => {
 });
 
 // ─── Two-factor authentication ───────────────────────────────────────────
+// These routes manage the env super-admin's own TOTP (the singleton settings
+// row). Only that account may touch them: a DB admin must not be able to
+// enroll an authenticator on the break-glass account.
+router.use('/settings/2fa', (req, res, next) => {
+  if (req.session.user?.isEnv) return next();
+  return res.status(403).render('error', { title: 'Forbidden', error: 'Only the env super-admin can manage its own two-factor settings.' });
+});
+
 router.get('/settings/2fa', async (req, res, next) => {
   try {
     const state = await getTotpState();
@@ -794,7 +812,7 @@ router.post('/settings/users/:id/role', async (req, res, next) => {
       return res.redirect('/settings/users');
     }
     const newRole = String(req.body.role || 'viewer');
-    if (u.role === 'admin' && newRole !== 'admin') {
+    if (u.role === 'admin' && !u.disabled && newRole !== 'admin') {
       const adminCount = await users.countAdmins();
       if (adminCount <= 1) {
         req.flash('error', 'Cannot demote the last active DB admin (env admin remains as break-glass).');
@@ -815,15 +833,20 @@ router.post('/settings/users/:id/toggle-disabled', async (req, res, next) => {
     const u = await users.getById(id);
     if (!u) return res.redirect('/settings/users');
     const nextDisabled = !u.disabled;
-    if (!nextDisabled === false && u.role === 'admin') {
-      // Disabling an admin: make sure at least one active DB admin remains
-      // (otherwise the env admin becomes the sole break-glass account).
-      const adminCount = await users.countAdmins();
-      if (adminCount <= 1) {
-        req.flash('warning', 'Disabling the last DB admin — env admin remains as break-glass.');
-      }
+    if (nextDisabled && req.session.user?.id === id) {
+      req.flash('error', 'You cannot disable your own account.');
+      return res.redirect('/settings/users');
+    }
+    if (nextDisabled && u.role === 'admin' && !u.disabled && (await users.countAdmins()) <= 1) {
+      req.flash('error', 'Cannot disable the last active admin. Promote another user first.');
+      return res.redirect('/settings/users');
     }
     await users.setDisabled(id, nextDisabled);
+    if (nextDisabled) {
+      // End their live sessions and revoke their API tokens right away.
+      try { await getSessionStore().destroyAllForUser(id); } catch (err) { logger.warn({ err: err.message }, 'session.destroy_for_user_failed'); }
+      await db.query('DELETE FROM api_tokens WHERE user_id = ?', [id]);
+    }
     audit.fromReq(req, 'user.disabled_changed', { targetType: 'user', targetId: id, meta: { disabled: nextDisabled } });
     req.flash('success', nextDisabled ? `${u.username} disabled` : `${u.username} enabled`);
     res.redirect('/settings/users');
@@ -876,12 +899,11 @@ router.post('/settings/users/:id/delete', async (req, res, next) => {
       req.flash('error', 'You cannot delete your own account.');
       return res.redirect('/settings/users');
     }
-    if (u.role === 'admin') {
-      const adminCount = await users.countAdmins();
-      if (adminCount <= 1) {
-        req.flash('warning', 'Deleting the last DB admin — env admin remains as break-glass.');
-      }
+    if (u.role === 'admin' && !u.disabled && (await users.countAdmins()) <= 1) {
+      req.flash('error', 'Cannot delete the last active admin. Promote another user first.');
+      return res.redirect('/settings/users');
     }
+    try { await getSessionStore().destroyAllForUser(id); } catch (err) { logger.warn({ err: err.message }, 'session.destroy_for_user_failed'); }
     await users.deleteUser(id);
     audit.fromReq(req, 'user.deleted', { targetType: 'user', targetId: id, meta: { username: u.username } });
     req.flash('success', `User ${u.username} deleted.`);

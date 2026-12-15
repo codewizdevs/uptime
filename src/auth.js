@@ -98,15 +98,26 @@ const authenticator = {
 // sessions keep the cookie lifetime below.
 const SSO_SESSION_MAX_MS = 24 * 60 * 60 * 1000;
 
+let sessionStore = null;
+function getSessionStore() {
+  if (!sessionStore) sessionStore = new (require('./lib/sessionStore').DbSessionStore)();
+  return sessionStore;
+}
+
 function sessionMiddleware() {
   return session({
     secret: config.sessionSecret,
     name: 'uptime.sid',
+    store: getSessionStore(),
     resave: false,
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
       sameSite: 'lax',
+      // 'auto' marks the cookie Secure whenever the request arrived over
+      // TLS, including via a trusted reverse proxy (X-Forwarded-Proto), so
+      // it is never replayed over plain HTTP on an HTTPS deployment.
+      secure: 'auto',
       maxAge: 1000 * 60 * 60 * 24 * 14,
     },
   });
@@ -272,9 +283,25 @@ function envAdminCredentialsOk(username, password) {
   return crypto.timingSafeEqual(pa, pb);
 }
 
+// Every failed login costs one argon2 verification, whether or not the
+// username exists, so response time does not reveal which names are real.
+let dummyHashPromise = null;
+async function burnVerify(password) {
+  try {
+    if (!dummyHashPromise) dummyHashPromise = users.hashPassword('not-a-real-password-' + crypto.randomBytes(8).toString('hex'));
+    await users.verifyPassword(await dummyHashPromise, String(password || ''));
+  } catch { /* timing padding only */ }
+}
+
+const GENERIC_FAIL = 'Invalid username or password';
+
 async function startLogin(req, username, password) {
   const cleanUser = String(username || '').trim();
-  const lock = rateLimit.checkLocked(req.ip, cleanUser);
+  // The env super-admin is the break-glass account: it stays subject to the
+  // per-IP limit but not the per-username lock, which an attacker could
+  // otherwise hold shut from a handful of addresses.
+  const isEnvName = cleanUser.toLowerCase() === String(config.admin.user || '').toLowerCase();
+  const lock = rateLimit.checkLocked(req.ip, isEnvName ? null : cleanUser);
   if (lock) return { ok: false, reason: 'locked', message: lock };
 
   // 1) Try DB users first (the env admin reserved name cannot exist as a DB
@@ -282,14 +309,18 @@ async function startLogin(req, username, password) {
   const dbUser = await users.findByUsername(cleanUser);
   if (dbUser) {
     if (dbUser.disabled) {
+      await burnVerify(password);
       rateLimit.recordFailure(req.ip, cleanUser);
       logger.warn({ username: cleanUser, ip: req.ip }, 'auth.login_disabled');
       audit.fromReq(req, 'login.failed', { actor: cleanUser, meta: { reason: 'disabled' } });
-      return { ok: false, reason: 'disabled', message: 'Account is disabled' };
+      // Same message as a bad password so the account's existence and state
+      // are not confirmed to whoever is probing.
+      return { ok: false, reason: 'bad_credentials', message: GENERIC_FAIL };
     }
     // Accounts created by SSO have no usable password, whatever is stored.
     // Same message as a bad password so usernames aren't confirmed.
     if (dbUser.auth_source === 'oidc') {
+      await burnVerify(password);
       rateLimit.recordFailure(req.ip, cleanUser);
       logger.warn({ username: cleanUser, ip: req.ip }, 'auth.login_sso_only');
       audit.fromReq(req, 'login.failed', { actor: cleanUser, meta: { reason: 'sso_only' } });
@@ -333,20 +364,26 @@ async function startLogin(req, username, password) {
     return { ok: true, needs2fa: false };
   }
 
-  rateLimit.recordFailure(req.ip, cleanUser);
+  await burnVerify(password);
+  rateLimit.recordFailure(req.ip, isEnvName ? null : cleanUser);
   logger.warn({ username: cleanUser, ip: req.ip }, 'auth.login_failed');
   audit.fromReq(req, 'login.failed', { actor: cleanUser, meta: { reason: 'bad_credentials' } });
-  return { ok: false, reason: 'bad_credentials', message: 'Invalid username or password' };
+  return { ok: false, reason: 'bad_credentials', message: GENERIC_FAIL };
 }
 
 // Swap the session ID at the privilege boundary so a session token captured
 // pre-login (session fixation) is worthless after authentication succeeds.
 function regenerateSession(req) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     if (!req.session || typeof req.session.regenerate !== 'function') return resolve();
     const returnTo = req.session.returnTo;
     req.session.regenerate((err) => {
-      if (err) logger.warn({ err: err.message }, 'auth.session_regenerate_failed');
+      if (err) {
+        // Continuing would bind the login to the pre-auth session ID
+        // (fixation), so the login fails instead.
+        logger.error({ err: err.message }, 'auth.session_regenerate_failed');
+        return reject(new Error('session could not be established'));
+      }
       if (returnTo) req.session.returnTo = returnTo;
       resolve();
     });
@@ -505,6 +542,7 @@ function logout(req) {
 
 module.exports = {
   sessionMiddleware,
+  getSessionStore,
   requireAuth,
   safeReturnTo,
   startLogin,

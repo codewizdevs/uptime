@@ -71,8 +71,7 @@
     </form>
 
     <% if (sitesUnowned > 0) { %>
-      <form method="post" action="/settings/users/claim-unowned" class="card mt-3"
-            onsubmit="return confirm('Assign all <%= sitesUnowned %> unowned monitor(s) to your account?');">
+      <form method="post" action="/settings/users/claim-unowned" class="card mt-3" data-confirm="Assign all <%= sitesUnowned %> unowned monitor(s) to your account?">
         <div class="card-body">
           <div class="text-secondary small mb-2">
             There <%= sitesUnowned === 1 ? 'is' : 'are' %> <strong><%= sitesUnowned %></strong>

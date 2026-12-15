@@ -9,8 +9,19 @@ const express = require('express');
 const db = require('../db');
 const stats = require('../lib/stats');
 const { renderBadge } = require('../lib/svgBadge');
+const { loadStatusPageSettings, tokenMatches } = require('./status');
 
 const router = express.Router();
+
+// Badges expose the same facts as the public status page, so they follow
+// its visibility: disabled page = no badges; token-gated page = badges need
+// the same ?token=. Hidden monitors are refused in loadSite below.
+async function badgesAllowed(req) {
+  const settings = await loadStatusPageSettings();
+  if (!settings.enabled) return false;
+  if (!settings.public) return tokenMatches(String(req.query.token || '').trim(), settings.token);
+  return true;
+}
 
 function sendBadge(res, badge, { status = 200 } = {}) {
   res.status(status);
@@ -37,6 +48,11 @@ async function loadSite(id) {
 router.get('/badge/:id/status.svg', async (req, res) => {
   const id = parseInt(req.params.id, 10);
   const label = (req.query.label || 'status').toString().slice(0, 40);
+  let allowed = false;
+  try { allowed = await badgesAllowed(req); } catch { allowed = false; }
+  if (!allowed) {
+    return sendBadge(res, renderBadge({ label, message: 'not found', color: 'lightgrey' }), { status: 404 });
+  }
   let site;
   try { site = await loadSite(id); }
   catch { return sendBadge(res, renderBadge({ label, message: 'error', color: 'lightgrey' }), { status: 500 }); }
@@ -63,9 +79,14 @@ router.get('/badge/:id/status.svg', async (req, res) => {
 router.get('/badge/:id/uptime.svg', async (req, res) => {
   const id = parseInt(req.params.id, 10);
   const label = (req.query.label || 'uptime').toString().slice(0, 40);
+  let allowed = false;
+  try { allowed = await badgesAllowed(req); } catch { allowed = false; }
+  if (!allowed) {
+    return sendBadge(res, renderBadge({ label, message: 'not found', color: 'lightgrey' }), { status: 404 });
+  }
   let hours = parseInt(req.query.hours, 10);
   if (!Number.isFinite(hours) || hours <= 0) hours = 24;
-  hours = Math.min(hours, 24 * 365); // cap at 1 year
+  hours = Math.min(hours, 24 * 90); // cap at the default retention window
 
   let site;
   try { site = await loadSite(id); }

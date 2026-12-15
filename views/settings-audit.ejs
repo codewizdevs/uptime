@@ -16,7 +16,7 @@
         <label class="form-label mb-0 small text-secondary">Filter by action</label>
       </div>
       <div class="col-auto">
-        <select name="action" class="form-select form-select-sm" onchange="this.form.submit()">
+        <select name="action" class="form-select form-select-sm" data-autosubmit>
           <option value="">— all actions —</option>
           <% actions.forEach(function(a) { %>
             <option value="<%= a.action %>" <%= filterAction === a.action ? 'selected' : '' %>>

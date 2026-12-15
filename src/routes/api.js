@@ -13,6 +13,7 @@ const logger = require('../logger');
 const audit = require('../lib/audit');
 const { parseId } = require('../lib/ids');
 const sitePayload = require('../lib/sitePayload');
+const config = require('../config');
 
 const router = express.Router();
 
@@ -121,7 +122,9 @@ function siteToApi(s, { includeToken = false } = {}) {
     expected_string: s.expected_string,
     json_path: s.json_path,
     expected_json_value: s.expected_json_value,
-    request_headers: safeJsonParse(s.request_headers),
+    // Headers often carry API keys; like the heartbeat token they are only
+    // returned to callers who can manage the monitor.
+    request_headers: includeToken ? safeJsonParse(s.request_headers) : undefined,
     failure_threshold: s.failure_threshold,
     heartbeat_grace_seconds: s.heartbeat_grace_seconds,
     heartbeat_schedule_kind: s.heartbeat_schedule_kind || null,
@@ -514,7 +517,11 @@ router.patch('/api/v1/sites/:id', requireApi('write'), async (req, res, next) =>
     // by buildPayload, which already deals with row-shaped (0/1, NULL) and
     // JSON-shaped (true/false, null) inputs.
     const body = req.body || {};
-    const merged = { ...existing, ...body };
+    // The row stores the TCP banner in expected_string; buildPayload reads it
+    // from expected_banner, so map it across or a PATCH would clear it.
+    const rowShaped = { ...existing };
+    if (existing.monitor_type === 'tcp' && rowShaped.expected_banner == null) rowShaped.expected_banner = existing.expected_string;
+    const merged = { ...rowShaped, ...body };
     let data;
     try {
       data = sitePayload.buildPayload(merged);
@@ -565,6 +572,7 @@ router.post('/api/v1/sites/:id/pause', requireApi('write'), async (req, res, nex
     if (!site) return;
     await db.query(`UPDATE sites SET paused=1 WHERE id=?`, [site.id]);
     await monitor.reloadSite(site.id);
+    audit.record({ actor: req.apiUser.username, actorUserId: req.apiUser.id, ip: req.ip, action: 'site.paused', targetType: 'site', targetId: site.id, meta: { via: 'api' } });
     res.json({ ok: true, id: site.id, paused: true });
   } catch (err) { next(err); }
 });
@@ -575,6 +583,7 @@ router.post('/api/v1/sites/:id/resume', requireApi('write'), async (req, res, ne
     if (!site) return;
     await db.query(`UPDATE sites SET paused=0 WHERE id=?`, [site.id]);
     await monitor.reloadSite(site.id);
+    audit.record({ actor: req.apiUser.username, actorUserId: req.apiUser.id, ip: req.ip, action: 'site.resumed', targetType: 'site', targetId: site.id, meta: { via: 'api' } });
     res.json({ ok: true, id: site.id, paused: false });
   } catch (err) { next(err); }
 });
@@ -585,8 +594,9 @@ router.delete('/api/v1/sites/:id', requireApi('write'), async (req, res, next) =
     if (!site) return;
     monitor.stopSite(site.id);
     const result = await db.query(`DELETE FROM sites WHERE id=?`, [site.id]);
-    await db.query(`DELETE FROM site_grants WHERE site_id=?`, [site.id]);
+    await sitePayload.deleteSiteRelations(site.id);
     stats.invalidateDailyCache(site.id);
+    audit.record({ actor: req.apiUser.username, actorUserId: req.apiUser.id, ip: req.ip, action: 'site.deleted', targetType: 'site', targetId: site.id, meta: { name: site.name, via: 'api' } });
     res.json({ ok: true, id: site.id, deleted: (result.affectedRows ?? result.changes ?? 0) > 0 });
   } catch (err) { next(err); }
 });
@@ -596,6 +606,7 @@ router.post('/api/v1/sites/:id/check-now', requireApi('write'), async (req, res,
     const site = await loadSiteWithAccess(req, res, 'manage');
     if (!site) return;
     monitor.checkNow(site.id).catch((err) => logger.error({ err, id: site.id }, 'api.check_now_failed'));
+    audit.record({ actor: req.apiUser.username, actorUserId: req.apiUser.id, ip: req.ip, action: 'site.check_now', targetType: 'site', targetId: site.id, meta: { via: 'api' } });
     res.json({ ok: true, id: site.id, queued: true });
   } catch (err) { next(err); }
 });
@@ -607,11 +618,11 @@ function promEscape(s) {
 
 router.get('/metrics', async (req, res, next) => {
   try {
-    // /metrics is gated by API token if any tokens exist; otherwise public.
-    // When gated, the acting user's ACL filters the visible sites.
+    // /metrics lists every monitor by name, so it requires an API token
+    // (the acting user's ACL filters the visible sites) unless the operator
+    // opts into METRICS_PUBLIC=true for an internal-only scrape target.
     let actingUser = users.envAdminUser();
-    const tokenCount = (await db.query(`SELECT COUNT(*) AS c FROM api_tokens`))[0]?.c || 0;
-    if (tokenCount > 0) {
+    if (!config.metrics.public) {
       const token = apiTokens.extractToken(req);
       const t = token ? await apiTokens.findByToken(token) : null;
       if (!t) return res.status(401).type('text/plain').send('# unauthorized\n');
